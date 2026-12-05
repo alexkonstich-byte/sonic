@@ -1,5 +1,16 @@
 namespace Sonic.Core.Models;
 
+/// <summary>What a Spotify link points at.</summary>
+public enum SpotifyCollectionKind
+{
+    Playlist,
+    Album,
+    /// <summary>A single song, imported as a one-song playlist.</summary>
+    Track,
+    /// <summary>An artist: their top songs on Spotify.</summary>
+    Artist,
+}
+
 public sealed class SpotifyCollection
 {
     public required string Id { get; init; }
@@ -8,7 +19,15 @@ public sealed class SpotifyCollection
     public string? Owner { get; init; }
     public string? ImageUrl { get; init; }
     public string? ExternalUrl { get; init; }
-    public bool IsAlbum { get; init; }
+    public SpotifyCollectionKind Kind { get; init; } = SpotifyCollectionKind.Playlist;
+    /// <summary>"Playlist", "Album", "Song" or "Top songs", for the UI.</summary>
+    public string KindName => Kind switch
+    {
+        SpotifyCollectionKind.Album => "Album",
+        SpotifyCollectionKind.Track => "Song",
+        SpotifyCollectionKind.Artist => "Artist's top songs",
+        _ => "Playlist",
+    };
     public IReadOnlyList<SpotifyTrack> Tracks { get; init; } = [];
     /// <summary>Items Spotify returned that could not be imported (local files, episodes, removed tracks).</summary>
     public int SkippedItems { get; init; }

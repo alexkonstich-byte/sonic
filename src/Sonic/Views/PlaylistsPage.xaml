@@ -105,7 +105,7 @@
             <TextBlock
                 HorizontalAlignment="Center"
                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                Text="Create a playlist from songs in your library, or import a Spotify playlist to see which songs you already have."
+                Text="Create a playlist, or import a Spotify playlist to see which songs you already have."
                 TextAlignment="Center"
                 TextWrapping="Wrap" />
         </StackPanel>

@@ -36,7 +36,7 @@ public sealed partial class SpotifyImportViewModel(
         ? string.Empty
         : string.Join(" · ", new[]
         {
-            Preview.IsAlbum ? "Album" : "Playlist",
+            Preview.KindName,
             Preview.Owner,
             Format.Count(Preview.Tracks.Count, "song"),
             Format.LongDuration(Preview.Tracks.Sum(t => t.DurationSeconds)),

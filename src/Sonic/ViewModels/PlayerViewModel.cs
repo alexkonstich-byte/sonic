@@ -170,14 +170,6 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
         await PlayAsync(list, Math.Max(0, index));
     }
 
-    public void AddToQueue(IEnumerable<Track> tracks)
-    {
-        var wasEmpty = Queue.Count == 0;
-        foreach (var t in tracks) Queue.Add(t);
-        if (wasEmpty && Queue.Count > 0) _ = LoadAsync(0, autoPlay: true);
-        else _notifications.ShowInfo("Added to queue", Format.Count(tracks.Count(), "song"));
-    }
-
     private async Task LoadAsync(int index, bool autoPlay)
     {
         if (index < 0 || index >= Queue.Count) return;

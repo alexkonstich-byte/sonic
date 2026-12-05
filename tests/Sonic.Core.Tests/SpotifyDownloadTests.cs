@@ -29,7 +29,7 @@ public class SpotifyDownloadTests
         Assert.Equal(1, r.Linked);
         Assert.Equal(1, r.Queued);
         Assert.Single(r.NotFound);
-        Assert.Contains("Loading the playlist from Spotify…", messages);
+        Assert.Contains("Loading from Spotify…", messages);
         Assert.Contains(messages, m => m.StartsWith("Finding songs on YouTube…", StringComparison.Ordinal));
     }
 
@@ -99,11 +99,10 @@ public class SpotifyDownloadTests
         public Task<Playlist> CreateAsync(string name, string? description = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task RenameAsync(int playlistId, string name, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task DeleteAsync(int playlistId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task AddTracksAsync(int playlistId, IReadOnlyCollection<int> trackIds, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<IReadOnlyList<PlaylistEntry>> AddExternalEntriesAsync(int playlistId, IReadOnlyList<PlaylistEntry> entries, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task RemoveEntriesAsync(int playlistId, IReadOnlyCollection<int> entryIds, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task ReorderAsync(int playlistId, IReadOnlyList<int> orderedEntryIds, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<int> MatchWithLibraryAsync(int playlistId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<int> MatchWithDownloadsAsync(int playlistId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task LinkEntryAsync(int entryId, int trackId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task ExportM3uAsync(int playlistId, string destinationPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }

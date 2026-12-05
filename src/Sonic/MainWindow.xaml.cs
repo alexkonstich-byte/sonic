@@ -49,7 +49,6 @@ public sealed partial class MainWindow : Window
     public void NavigateToStartPage(StartupPage page) => _navigation.NavigateTo(page switch
     {
         StartupPage.Downloads => PageKey.Downloads,
-        StartupPage.Library => PageKey.Library,
         _ => PageKey.Home,
     });
 

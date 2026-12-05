@@ -7,7 +7,6 @@ public static class Glyphs
 {
     public const string Home = "";
     public const string Download = "";
-    public const string Library = "";
     public const string Playlist = "";
     public const string History = "";
     public const string Settings = "";
@@ -27,8 +26,6 @@ public static class Glyphs
     public const string Folder = "";
     public const string OpenFile = "";
     public const string Edit = "";
-    public const string Favorite = "";
-    public const string FavoriteFilled = "";
     public const string Add = "";
     public const string Warning = "";
     public const string Error = "";

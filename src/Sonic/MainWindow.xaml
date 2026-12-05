@@ -64,11 +64,6 @@
                         <FontIcon Glyph="&#xE714;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="Music Library" Tag="Library">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8F1;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
                 <NavigationViewItem Content="Playlists" Tag="Playlists">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE90B;" />

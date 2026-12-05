@@ -125,7 +125,7 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
             var total = p.Entries.Sum(e => e.Track?.DurationSeconds ?? e.DurationSeconds);
             var parts = new List<string> { Format.Count(Entries.Count, "song") };
             if (total > 0) parts.Add(Format.LongDuration(total));
-            if (IsSpotify) parts.Add($"{Entries.Count - MissingCount} in library");
+            if (IsSpotify) parts.Add($"{Entries.Count - MissingCount} downloaded");
             if (p.Owner is not null) parts.Insert(0, p.Owner);
             Details = string.Join(" · ", parts);
         }
@@ -139,7 +139,7 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
     [RelayCommand]
     private void Back() => _navigation.NavigateTo(PageKey.Playlists);
 
-    /// <summary>Plays the playlist in Sonic's player, starting at the entry; songs not in the library are skipped.</summary>
+    /// <summary>Plays the playlist in Sonic's player, starting at the entry; songs that aren't downloaded are skipped.</summary>
     [RelayCommand]
     private Task PlayEntry(PlaylistEntryViewModel entry)
     {
@@ -153,7 +153,7 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
         var tracks = Entries.Where(e => e.IsAvailable).Select(e => e.Model.Track!).ToList();
         if (tracks.Count == 0)
         {
-            _notifications.ShowInfo("Nothing to play", "None of these songs are in your library yet.");
+            _notifications.ShowInfo("Nothing to play", "None of these songs are downloaded yet.");
             return Task.CompletedTask;
         }
 
@@ -199,7 +199,7 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
         }
     }
 
-    /// <summary>Downloads every song that isn't in the chosen folder or the library yet.</summary>
+    /// <summary>Downloads every song that isn't in the chosen folder or downloaded yet.</summary>
     [RelayCommand]
     private async Task DownloadAllAsync()
     {
@@ -208,13 +208,13 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
     }
 
     [RelayCommand]
-    private async Task MatchLibraryAsync()
+    private async Task MatchDownloadsAsync()
     {
         IsBusy = true;
         try
         {
-            var matched = await _playlists.MatchWithLibraryAsync(_playlistId);
-            _notifications.ShowInfo("Library match", matched == 0 ? "No new matches were found in your library." : $"{Format.Count(matched, "song")} matched to files in your library.");
+            var matched = await _playlists.MatchWithDownloadsAsync(_playlistId);
+            _notifications.ShowInfo("Downloaded songs", matched == 0 ? "No new matches were found among the songs you downloaded." : $"{Format.Count(matched, "song")} matched to songs you downloaded.");
         }
         finally
         {
@@ -264,7 +264,7 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
         {
             await _playlists.ExportM3uAsync(_playlistId, path);
             var skipped = MissingCount;
-            _notifications.ShowSuccess("Playlist exported", skipped > 0 ? $"Saved to {Path.GetFileName(path)}. {skipped} songs not in your library were left out." : $"Saved to {Path.GetFileName(path)}.");
+            _notifications.ShowSuccess("Playlist exported", skipped > 0 ? $"Saved to {Path.GetFileName(path)}. {skipped} songs that aren't downloaded were left out." : $"Saved to {Path.GetFileName(path)}.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -290,12 +290,10 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
     [RelayCommand]
     private async Task DeleteAsync()
     {
-        if (!await _dialogs.ConfirmAsync("Delete playlist?", $"\"{Name}\" will be deleted. Songs in your library are not affected.", "Delete", destructive: true))
+        if (!await _dialogs.ConfirmAsync("Delete playlist?", $"\"{Name}\" will be deleted. Downloaded files are not deleted.", "Delete", destructive: true))
             return;
         await _playlists.DeleteAsync(_playlistId);
         _navigation.NavigateTo(PageKey.Playlists);
     }
 
-    [RelayCommand]
-    private void GoToLibrary() => _navigation.NavigateTo(PageKey.Library);
 }

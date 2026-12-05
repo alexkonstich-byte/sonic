@@ -9,7 +9,6 @@ public enum PageKey
 {
     Home,
     Downloads,
-    Library,
     Playlists,
     PlaylistDetail,
     History,
@@ -34,7 +33,6 @@ public sealed class NavigationService : INavigationService
     {
         [PageKey.Home] = typeof(HomePage),
         [PageKey.Downloads] = typeof(DownloadsPage),
-        [PageKey.Library] = typeof(LibraryPage),
         [PageKey.Playlists] = typeof(PlaylistsPage),
         [PageKey.PlaylistDetail] = typeof(PlaylistDetailPage),
         [PageKey.History] = typeof(HistoryPage),

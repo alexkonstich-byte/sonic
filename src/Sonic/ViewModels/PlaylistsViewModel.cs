@@ -21,7 +21,7 @@ public sealed class PlaylistCardViewModel(PlaylistSummary summary)
         get
         {
             var parts = new List<string> { Format.Count(Model.EntryCount, "song") };
-            if (IsSpotify) parts.Add($"{Model.AvailableCount} in library");
+            if (IsSpotify) parts.Add($"{Model.AvailableCount} downloaded");
             else if (Model.TotalSeconds > 0) parts.Add(Format.LongDuration(Model.TotalSeconds));
             return string.Join(" · ", parts);
         }
@@ -126,7 +126,7 @@ public sealed partial class PlaylistsViewModel : ObservableObject, INavigationAw
     [RelayCommand]
     private async Task DeleteAsync(PlaylistCardViewModel playlist)
     {
-        if (!await _dialogs.ConfirmAsync("Delete playlist?", $"\"{playlist.Name}\" will be deleted. Songs in your library are not affected.", "Delete", destructive: true))
+        if (!await _dialogs.ConfirmAsync("Delete playlist?", $"\"{playlist.Name}\" will be deleted. Downloaded files are not deleted.", "Delete", destructive: true))
             return;
         await _playlistService.DeleteAsync(playlist.Id);
     }

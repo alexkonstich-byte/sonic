@@ -18,14 +18,14 @@
 
     <StackPanel Width="540" Spacing="12">
         <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap">
-            Import a public Spotify playlist or album to keep its track list in Sonic. Songs you already have are matched automatically. Spotify audio is never downloaded.
+            Paste any Spotify link — a song, album, playlist or artist (their top songs) — to keep its track list in Sonic. Songs you already have are matched automatically. Spotify audio is never downloaded.
         </TextBlock>
 
         <InfoBar
             Title="Spotify isn't set up"
             IsClosable="False"
             IsOpen="{x:Bind helpers:Bind.Not(ViewModel.IsConfigured)}"
-            Message="Add your Spotify app's Client ID and Client Secret in Settings to import playlists."
+            Message="Add your Spotify app's Client ID and Client Secret in Settings to import from Spotify."
             Severity="Warning">
             <InfoBar.ActionButton>
                 <Button Click="OnOpenSettingsClick" Content="Open settings" />
@@ -41,7 +41,7 @@
                 x:Name="UrlBox"
                 IsEnabled="{x:Bind ViewModel.IsConfigured}"
                 KeyDown="OnUrlKeyDown"
-                PlaceholderText="https://open.spotify.com/playlist/…"
+                PlaceholderText="https://open.spotify.com/track/… or /album/, /playlist/, /artist/"
                 Text="{x:Bind ViewModel.Url, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
             <Button Grid.Column="1" Command="{x:Bind ViewModel.LoadPreviewCommand}" Content="Preview" IsEnabled="{x:Bind ViewModel.IsConfigured}" />
         </Grid>

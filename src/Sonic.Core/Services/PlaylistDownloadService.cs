@@ -18,9 +18,9 @@ public sealed class PlaylistDownloadPlan
     public required int PlaylistId { get; init; }
     public required string Folder { get; init; }
     public int ScannedFiles { get; init; }
-    /// <summary>Already linked to a library file that exists.</summary>
-    public List<PlaylistEntry> InLibrary { get; } = [];
-    /// <summary>Found in the folder (or elsewhere in the library); will be linked instead of downloaded.</summary>
+    /// <summary>Already linked to a downloaded file that exists.</summary>
+    public List<PlaylistEntry> AlreadyDownloaded { get; } = [];
+    /// <summary>Found in the folder (or among earlier downloads); will be linked instead of downloaded.</summary>
     public List<LocalMatch> FoundInFolder { get; } = [];
     /// <summary>Already waiting or downloading in the queue.</summary>
     public List<PlaylistEntry> AlreadyQueued { get; } = [];
@@ -97,7 +97,7 @@ public interface IPlaylistDownloadService
     /// <summary>Scans <paramref name="folder"/> (with subfolders) and sorts the playlist's songs into what exists and what to download.</summary>
     Task<PlaylistDownloadPlan> AnalyzeAsync(int playlistId, string folder, IProgress<string>? progress = null, CancellationToken cancellationToken = default);
 
-    /// <summary>Adds songs found in the folder to the library and links them to their playlist entries.</summary>
+    /// <summary>Links songs found in the folder them to their playlist entries.</summary>
     Task<int> LinkFoundAsync(PlaylistDownloadPlan plan, CancellationToken cancellationToken = default);
 
     /// <summary>Searches each missing song on YouTube (matching the length) and queues the best result.</summary>
@@ -106,7 +106,7 @@ public interface IPlaylistDownloadService
 
 public sealed class PlaylistDownloadService(
     IPlaylistService playlists,
-    ILibraryService library,
+    ITrackStore trackStore,
     IMetadataService metadata,
     IYtDlpService ytDlp,
     IDownloadQueueService queue,
@@ -123,9 +123,9 @@ public sealed class PlaylistDownloadService(
         progress?.Report("Scanning the folder…");
         var files = await Task.Run(() => ScanFolder(folder, progress, cancellationToken), cancellationToken).ConfigureAwait(false);
         var index = new LocalTrackIndex(files);
-        // Songs already in the library (in any folder) count as downloaded too.
-        var libraryTracks = await library.GetTracksAsync(cancellationToken).ConfigureAwait(false);
-        var libraryIndex = new LocalTrackIndex(libraryTracks.Where(t => File.Exists(t.FilePath))
+        // Songs Sonic downloaded before (in any folder) count too.
+        var downloaded = await trackStore.GetTracksAsync(cancellationToken).ConfigureAwait(false);
+        var downloadedIndex = new LocalTrackIndex(downloaded.Where(t => File.Exists(t.FilePath))
             .Select(t => new LocalAudioFile(t.FilePath, t.Artist, t.Title, t.DurationSeconds)));
 
         var queuedEntryIds = queue.Items
@@ -138,15 +138,15 @@ public sealed class PlaylistDownloadService(
         foreach (var entry in playlist.Entries.OrderBy(e => e.Position))
         {
             plan.Numbers[entry.Id] = ++number;
-            if (entry.Track is { } track && File.Exists(track.FilePath)) plan.InLibrary.Add(entry);
-            else if ((index.Find(entry.Artist, entry.Title, entry.DurationSeconds) ?? libraryIndex.Find(entry.Artist, entry.Title, entry.DurationSeconds)) is { } file)
+            if (entry.Track is { } track && File.Exists(track.FilePath)) plan.AlreadyDownloaded.Add(entry);
+            else if ((index.Find(entry.Artist, entry.Title, entry.DurationSeconds) ?? downloadedIndex.Find(entry.Artist, entry.Title, entry.DurationSeconds)) is { } file)
                 plan.FoundInFolder.Add(new LocalMatch(entry, file.Path));
             else if (queuedEntryIds.Contains(entry.Id)) plan.AlreadyQueued.Add(entry);
             else plan.ToDownload.Add(entry);
         }
 
-        logger.LogInformation("Playlist {Id}: {Files} files scanned; {Lib} in library, {Found} found in folder, {Queued} queued, {Missing} to download",
-            playlistId, files.Count, plan.InLibrary.Count, plan.FoundInFolder.Count, plan.AlreadyQueued.Count, plan.ToDownload.Count);
+        logger.LogInformation("Playlist {Id}: {Files} files scanned; {Lib} already downloaded, {Found} found in folder, {Queued} queued, {Missing} to download",
+            playlistId, files.Count, plan.AlreadyDownloaded.Count, plan.FoundInFolder.Count, plan.AlreadyQueued.Count, plan.ToDownload.Count);
         return plan;
     }
 
@@ -197,7 +197,7 @@ public sealed class PlaylistDownloadService(
         {
             try
             {
-                var track = await library.ImportFileAsync(match.FilePath, null, cancellationToken).ConfigureAwait(false);
+                var track = await trackStore.ImportFileAsync(match.FilePath, null, cancellationToken).ConfigureAwait(false);
                 if (track is null) continue;
                 await playlists.LinkEntryAsync(match.Entry.Id, track.Id, cancellationToken).ConfigureAwait(false);
                 linked++;

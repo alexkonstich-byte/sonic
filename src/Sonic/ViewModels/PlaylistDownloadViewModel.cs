@@ -146,10 +146,10 @@ public sealed partial class PlaylistDownloadViewModel : ObservableObject
             foreach (var e in plan.ToDownload) Rows.Add(new PlaylistDownloadRow(e.Title, e.Artist ?? string.Empty, "Will download"));
             foreach (var m in plan.FoundInFolder) Rows.Add(new PlaylistDownloadRow(m.Entry.Title, m.Entry.Artist ?? string.Empty, "Already downloaded: " + Path.GetFileName(m.FilePath)));
             foreach (var e in plan.AlreadyQueued) Rows.Add(new PlaylistDownloadRow(e.Title, e.Artist ?? string.Empty, "Already in the download queue"));
-            foreach (var e in plan.InLibrary) Rows.Add(new PlaylistDownloadRow(e.Title, e.Artist ?? string.Empty, "In library"));
+            foreach (var e in plan.AlreadyDownloaded) Rows.Add(new PlaylistDownloadRow(e.Title, e.Artist ?? string.Empty, "Downloaded"));
 
             var parts = new List<string> { $"{Format.Count(plan.ScannedFiles, "audio file")} scanned" };
-            if (plan.InLibrary.Count > 0) parts.Add($"{plan.InLibrary.Count} already in the library");
+            if (plan.AlreadyDownloaded.Count > 0) parts.Add($"{plan.AlreadyDownloaded.Count} already downloaded");
             if (plan.FoundInFolder.Count > 0) parts.Add($"{plan.FoundInFolder.Count} already downloaded (linked, not downloaded again)");
             if (plan.AlreadyQueued.Count > 0) parts.Add($"{plan.AlreadyQueued.Count} already queued");
             parts.Add(plan.ToDownload.Count == 0 ? "nothing left to download" : $"{plan.ToDownload.Count} to download");

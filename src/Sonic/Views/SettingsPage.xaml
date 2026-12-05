@@ -238,6 +238,12 @@
                         SpinButtonPlacementMode="Inline"
                         Value="{x:Bind ViewModel.MaxConcurrentDownloads, Mode=TwoWay}" />
                 </toolkit:SettingsCard>
+                <toolkit:SettingsCard Description="What to do when a download's artist and title match a song Sonic has already downloaded." Header="Duplicate songs">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xE8C8;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <ComboBox MinWidth="240" ItemsSource="{x:Bind ViewModel.DuplicateOptions}" SelectedItem="{x:Bind ViewModel.SelectedDuplicateHandling, Mode=TwoWay}" />
+                </toolkit:SettingsCard>
                 <toolkit:SettingsCard Description="Used for new downloads. You can change it per download on the Home page." Header="Default format">
                     <toolkit:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE8D6;" />
@@ -611,7 +617,7 @@
                         <toolkit:SettingsCard HorizontalContentAlignment="Stretch" ContentAlignment="Vertical" Header="Your Spotify account" Description="{x:Bind ViewModel.Liked.AccountText, Mode=OneWay}">
                             <StackPanel MaxWidth="560" HorizontalAlignment="Left" Spacing="8">
                                 <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap">
-                                    Needed for your Liked Songs. Add this Redirect URI to your app in the Spotify Developer Dashboard (Edit settings › Redirect URIs), then sign in. Sonic only reads your library; it can't change anything.
+                                    Needed for your Liked Songs. Add this Redirect URI to your app in the Spotify Developer Dashboard (Edit settings › Redirect URIs), then sign in. Sonic only reads your Spotify library; it can't change anything.
                                 </TextBlock>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBox MinWidth="300" FontFamily="Cascadia Mono, Consolas" IsReadOnly="True" Text="{x:Bind ViewModel.Liked.RedirectUri}" />
@@ -634,62 +640,12 @@
                                 </StackPanel>
                                 <controls:SaveToPicker DefaultFolder="{x:Bind ViewModel.LikedDefaultFolder}" Folder="{x:Bind ViewModel.LikedFolder, Mode=TwoWay}" RecentFolders="{x:Bind ViewModel.LikedRecentFolders}" />
                                 <TextBlock Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap">
-                                    Songs already in this folder or your library are linked, not downloaded again. They appear in the Liked Songs playlist; downloads use your default audio format and follow pause and game mode.
+                                    Songs already in this folder or downloaded before are linked, not downloaded again. They appear in the Liked Songs playlist; downloads use your default audio format and follow pause and game mode.
                                 </TextBlock>
                             </StackPanel>
                         </toolkit:SettingsCard>
                     </toolkit:SettingsExpander.Items>
                 </toolkit:SettingsExpander>
-
-                <!-- Library -->
-                <TextBlock x:Name="LibraryHeader" Style="{StaticResource SettingsSectionHeaderStyle}" Text="Library" />
-                <toolkit:SettingsExpander Description="Folders scanned for music. Your download folder is always included." Header="Music folders" IsExpanded="True">
-                    <toolkit:SettingsExpander.HeaderIcon>
-                        <FontIcon Glyph="&#xE8F1;" />
-                    </toolkit:SettingsExpander.HeaderIcon>
-                    <Button Command="{x:Bind ViewModel.AddMusicFolderCommand}" Content="Add folder" Style="{StaticResource AccentButtonStyle}" />
-                    <toolkit:SettingsExpander.ItemsHeader>
-                        <ItemsRepeater ItemsSource="{x:Bind ViewModel.MusicFolders}">
-                            <ItemsRepeater.ItemTemplate>
-                                <DataTemplate x:DataType="x:String">
-                                    <toolkit:SettingsCard Header="{x:Bind}">
-                                        <toolkit:SettingsCard.HeaderIcon>
-                                            <FontIcon Glyph="&#xE8B7;" />
-                                        </toolkit:SettingsCard.HeaderIcon>
-                                        <Button Click="OnRemoveFolderClick" Content="Remove" Tag="{x:Bind}" />
-                                    </toolkit:SettingsCard>
-                                </DataTemplate>
-                            </ItemsRepeater.ItemTemplate>
-                        </ItemsRepeater>
-                    </toolkit:SettingsExpander.ItemsHeader>
-                    <toolkit:SettingsExpander.Items>
-                        <toolkit:SettingsCard Description="{x:Bind ViewModel.DownloadDirectory, Mode=OneWay}" Header="Download folder (always included)" />
-                    </toolkit:SettingsExpander.Items>
-                </toolkit:SettingsExpander>
-                <toolkit:SettingsCard Description="Look for new, changed and removed files every time Sonic starts." Header="Scan on startup">
-                    <toolkit:SettingsCard.HeaderIcon>
-                        <FontIcon Glyph="&#xE895;" />
-                    </toolkit:SettingsCard.HeaderIcon>
-                    <ToggleSwitch IsOn="{x:Bind ViewModel.ScanOnStartup, Mode=TwoWay}" />
-                </toolkit:SettingsCard>
-                <toolkit:SettingsCard Description="Update the library automatically while files change in your music folders." Header="Watch folders">
-                    <toolkit:SettingsCard.HeaderIcon>
-                        <FontIcon Glyph="&#xE7B3;" />
-                    </toolkit:SettingsCard.HeaderIcon>
-                    <ToggleSwitch IsOn="{x:Bind ViewModel.WatchFolders, Mode=TwoWay}" />
-                </toolkit:SettingsCard>
-                <toolkit:SettingsCard Description="What to do when a download's artist and title already exist in your library." Header="Duplicate songs">
-                    <toolkit:SettingsCard.HeaderIcon>
-                        <FontIcon Glyph="&#xE8C8;" />
-                    </toolkit:SettingsCard.HeaderIcon>
-                    <ComboBox MinWidth="240" ItemsSource="{x:Bind ViewModel.DuplicateOptions}" SelectedItem="{x:Bind ViewModel.SelectedDuplicateHandling, Mode=TwoWay}" />
-                </toolkit:SettingsCard>
-                <toolkit:SettingsCard Description="Re-read all music folders now." Header="Rescan library">
-                    <toolkit:SettingsCard.HeaderIcon>
-                        <FontIcon Glyph="&#xE72C;" />
-                    </toolkit:SettingsCard.HeaderIcon>
-                    <Button Command="{x:Bind ViewModel.RescanCommand}" Content="Rescan" />
-                </toolkit:SettingsCard>
 
                 <!-- Advanced -->
                 <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="Advanced" />

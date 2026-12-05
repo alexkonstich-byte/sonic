@@ -53,7 +53,7 @@ public sealed partial class HomeViewModel
         }
     }
 
-    /// <summary>Quick download only makes sense for real links (Spotify links download the whole playlist).</summary>
+    /// <summary>Quick download only makes sense for real links (Spotify links download everything they point at).</summary>
     public bool CanQuickDownload => HasUrl && !IsSearchQuery;
 
     private async Task SearchAsync()

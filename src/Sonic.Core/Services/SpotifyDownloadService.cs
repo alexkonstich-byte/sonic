@@ -8,7 +8,7 @@ namespace Sonic.Core.Services;
 public sealed record SpotifyDownloadResult(
     Playlist Playlist,
     int TotalSongs,
-    int InLibrary,
+    int AlreadyDownloaded,
     int Linked,
     int AlreadyQueued,
     int Queued,
@@ -21,8 +21,8 @@ public sealed record SpotifyDownloadResult(
 public interface ISpotifyDownloadService
 {
     /// <summary>
-    /// Loads a Spotify playlist or album, imports (or refreshes) it as a playlist, links songs that already exist in
-    /// <see cref="PlaylistDownloadOptions.Folder"/> or the library, and queues the rest from YouTube.
+    /// Loads a Spotify playlist, album, song or artist's top songs, imports (or refreshes) it as a playlist, links songs that already exist in
+    /// <see cref="PlaylistDownloadOptions.Folder"/> or among earlier downloads, and queues the rest from YouTube.
     /// </summary>
     Task<SpotifyDownloadResult> DownloadAsync(string url, PlaylistDownloadOptions options, IProgress<string>? progress = null, CancellationToken cancellationToken = default);
 }
@@ -37,9 +37,9 @@ public sealed class SpotifyDownloadService(
     public async Task<SpotifyDownloadResult> DownloadAsync(string url, PlaylistDownloadOptions options, IProgress<string>? progress = null, CancellationToken cancellationToken = default)
     {
         if (!spotify.IsConfigured)
-            throw new SpotifyException("Spotify isn't set up yet. Add your Client ID and Secret in Settings › Integrations to download Spotify playlists.");
+            throw new SpotifyException("Spotify isn't set up yet. Add your Client ID and Secret in Settings › Integrations to download from Spotify.");
 
-        progress?.Report("Loading the playlist from Spotify…");
+        progress?.Report("Loading from Spotify…");
         var collection = await spotify.GetCollectionAsync(url, cancellationToken).ConfigureAwait(false);
         if (collection.Tracks.Count == 0)
             throw new SpotifyException($"\"{collection.Name}\" has no songs that can be downloaded.");
@@ -69,9 +69,9 @@ public sealed class SpotifyDownloadService(
             failed = result.Failed;
         }
 
-        logger.LogInformation("Spotify download \"{Name}\": {Total} songs; {Lib} in library, {Linked} linked, {AlreadyQueued} already queued, {Queued} queued, {NotFound} not found",
-            collection.Name, collection.Tracks.Count, plan.InLibrary.Count, linked, plan.AlreadyQueued.Count, queued, notFound.Count);
+        logger.LogInformation("Spotify download \"{Name}\": {Total} songs; {Lib} already downloaded, {Linked} linked, {AlreadyQueued} already queued, {Queued} queued, {NotFound} not found",
+            collection.Name, collection.Tracks.Count, plan.AlreadyDownloaded.Count, linked, plan.AlreadyQueued.Count, queued, notFound.Count);
 
-        return new SpotifyDownloadResult(playlist, collection.Tracks.Count, plan.InLibrary.Count, linked, plan.AlreadyQueued.Count, queued, notFound) { Failed = failed };
+        return new SpotifyDownloadResult(playlist, collection.Tracks.Count, plan.AlreadyDownloaded.Count, linked, plan.AlreadyQueued.Count, queued, notFound) { Failed = failed };
     }
 }

@@ -108,7 +108,7 @@ try {
 
     Write-Host "Packing installer and update packages…"
     # The package id decides the install folder (%LOCALAPPDATA%\SonicMusic). It must not be "Sonic":
-    # %LOCALAPPDATA%\Sonic holds the library database and settings, and uninstalling removes the install folder.
+    # %LOCALAPPDATA%\Sonic holds the database and settings, and uninstalling removes the install folder.
     dotnet tool run vpk pack `
         --packId SonicMusic `
         --runtime win-x64 `

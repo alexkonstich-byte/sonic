@@ -148,10 +148,7 @@ public sealed class AppSettings
     public string? CookiesImportedFrom { get; set; }
     public DateTime? CookiesImportedAtUtc { get; set; }
 
-    // Library
-    public List<string> MusicFolders { get; set; } = [];
-    public bool ScanOnStartup { get; set; } = true;
-    public bool WatchFolders { get; set; } = true;
+    // Songs Sonic has already downloaded
     public DuplicateHandling DuplicateHandling { get; set; } = DuplicateHandling.KeepBoth;
 
     // Advanced
@@ -160,7 +157,6 @@ public sealed class AppSettings
     public AppSettings Clone()
     {
         var copy = (AppSettings)MemberwiseClone();
-        copy.MusicFolders = [.. MusicFolders];
         copy.RecentFolders = [.. RecentFolders];
         copy.Presets = [.. Presets];
         copy.GameModeIgnoredApps = [.. GameModeIgnoredApps];

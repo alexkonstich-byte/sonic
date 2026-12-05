@@ -50,7 +50,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IMetadataService, MetadataService>();
         services.AddSingleton<ICoverArtService, CoverArtService>();
         services.AddSingleton<ISpotifyService, SpotifyService>();
-        services.AddSingleton<ILibraryService, LibraryService>();
+        services.AddSingleton<ITrackStore, TrackStore>();
         services.AddSingleton<IPlaylistService, PlaylistService>();
         services.AddSingleton<IPlaylistDownloadService, PlaylistDownloadService>();
         services.AddSingleton<ISpotifyDownloadService, SpotifyDownloadService>();

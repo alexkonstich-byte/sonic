@@ -26,7 +26,6 @@ public class SettingsMigrationTests
         Assert.Equal(AppSettings.DefaultAudioDirectory, s.DownloadDirectory);
         Assert.Equal(AppSettings.DefaultVideoDirectory, s.VideoDirectory);
         Assert.Equal(AppSettings.CurrentVersion, s.SettingsVersion);
-        if (Directory.Exists(oldMusic)) Assert.Contains(oldMusic, s.MusicFolders); // old downloads stay in the library
     }
 
     [Fact]

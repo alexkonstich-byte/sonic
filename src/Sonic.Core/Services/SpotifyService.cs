@@ -36,6 +36,10 @@ public sealed partial class SpotifyService(
         await GetTokenAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Reads the kind ("playlist", "album", "track", "artist", "show" or "episode") and id from an open.spotify.com link
+    /// (with or without /intl-xx/, /embed/ or /user/name/), a play.spotify.com link or a spotify: URI.
+    /// </summary>
     public static bool TryParseReference(string input, out string kind, out string id)
     {
         kind = id = string.Empty;
@@ -47,16 +51,73 @@ public sealed partial class SpotifyService(
         return true;
     }
 
+    internal const string EnterSpotifyLink =
+        "Paste a Spotify link to a song, album, playlist or artist, for example https://open.spotify.com/track/…";
+
     public async Task<SpotifyCollection> GetCollectionAsync(string urlOrUri, CancellationToken cancellationToken = default)
     {
         if (!TryParseReference(urlOrUri, out var kind, out var id))
-            throw new SpotifyException("Enter a Spotify playlist or album link, for example https://open.spotify.com/playlist/…");
+            throw new SpotifyException(EnterSpotifyLink);
 
         return kind switch
         {
             "playlist" => await GetPlaylistAsync(id, cancellationToken).ConfigureAwait(false),
             "album" => await GetAlbumAsync(id, cancellationToken).ConfigureAwait(false),
-            _ => throw new SpotifyException("Only playlist and album links can be imported."),
+            "track" => await GetTrackAsync(id, cancellationToken).ConfigureAwait(false),
+            "artist" => await GetArtistAsync(id, cancellationToken).ConfigureAwait(false),
+            _ => throw new SpotifyException("This is a podcast link. Sonic downloads music: paste a link to a song, album, playlist or artist."),
+        };
+    }
+
+    private async Task<SpotifyCollection> GetTrackAsync(string id, CancellationToken ct)
+    {
+        using var doc = await GetJsonAsync($"tracks/{id}", ct).ConfigureAwait(false);
+        var root = doc.RootElement;
+        var track = ParseTrack(root, null) ?? throw new SpotifyException("Spotify didn't return this song. It may have been removed.");
+        return new SpotifyCollection
+        {
+            Id = id,
+            Name = string.IsNullOrEmpty(track.ArtistText) ? track.Name : $"{track.ArtistText} – {track.Name}",
+            Description = track.Album,
+            Owner = track.ArtistText,
+            ImageUrl = track.ImageUrl,
+            ExternalUrl = root.TryGetProperty("external_urls", out var ext) ? Str(ext, "spotify") : $"https://open.spotify.com/track/{id}",
+            Kind = SpotifyCollectionKind.Track,
+            Tracks = [track],
+        };
+    }
+
+    /// <summary>Spotify asks for a market with top tracks; the US catalog is the broadest.</summary>
+    private const string TopTracksMarket = "US";
+
+    private async Task<SpotifyCollection> GetArtistAsync(string id, CancellationToken ct)
+    {
+        using var doc = await GetJsonAsync($"artists/{id}", ct).ConfigureAwait(false);
+        var root = doc.RootElement;
+        var name = Str(root, "name") ?? "Spotify artist";
+
+        var tracks = new List<SpotifyTrack>();
+        using (var top = await GetJsonAsync($"artists/{id}/top-tracks?market={TopTracksMarket}", ct).ConfigureAwait(false))
+        {
+            if (top.RootElement.TryGetProperty("tracks", out var items) && items.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in items.EnumerateArray())
+                {
+                    if (ParseTrack(item, null) is { } t) tracks.Add(t);
+                }
+            }
+        }
+
+        return new SpotifyCollection
+        {
+            Id = id,
+            Name = $"{name} – top songs",
+            Description = $"The most popular songs by {name} on Spotify",
+            Owner = name,
+            ImageUrl = PickImage(root),
+            ExternalUrl = root.TryGetProperty("external_urls", out var ext) ? Str(ext, "spotify") : $"https://open.spotify.com/artist/{id}",
+            Kind = SpotifyCollectionKind.Artist,
+            Tracks = tracks,
         };
     }
 
@@ -193,7 +254,7 @@ public sealed partial class SpotifyService(
             Owner = albumArtist,
             ImageUrl = image,
             ExternalUrl = root.TryGetProperty("external_urls", out var ext) ? Str(ext, "spotify") : $"https://open.spotify.com/album/{id}",
-            IsAlbum = true,
+            Kind = SpotifyCollectionKind.Album,
             Tracks = tracks,
             SkippedItems = skipped,
         };
@@ -387,7 +448,7 @@ public sealed partial class SpotifyService(
     private static string? Str(JsonElement el, string name) =>
         el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    [GeneratedRegex(@"(?:open\.spotify\.com/(?:intl-[a-z]{2}(?:-[a-z]{2})?/)?(?:embed/)?|spotify:)(?<kind>playlist|album|track)[/:](?<id>[A-Za-z0-9]{10,32})", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:(?:open|play)\.spotify\.com/(?:intl-[a-z]{2}(?:-[a-z]{2,4})?/)?(?:embed(?:-podcast)?/)?(?:user/[^/?#]+/)?|spotify:(?:user:[^:]+:)?)(?<kind>playlist|album|track|artist|show|episode)[/:](?<id>[A-Za-z0-9]{10,32})", RegexOptions.IgnoreCase)]
     private static partial Regex SpotifyRefRegex();
 
     [GeneratedRegex("<[^>]+>")]

@@ -5,7 +5,7 @@ using Microsoft.Windows.AppLifecycle;
 namespace Sonic;
 
 /// <summary>
-/// Custom entry point: enforces a single running instance (the library database and download queue are
+/// Custom entry point: enforces a single running instance (the database and download queue are
 /// owned by one process) and forwards later launches to the existing window.
 /// </summary>
 public static class Program

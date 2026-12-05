@@ -15,7 +15,6 @@ public interface IDialogService
     Task<string?> PromptTextAsync(string title, string? label, string initialText, string primaryText, string? placeholder = null);
 
     /// <summary>Opens the metadata editor. Returns true when the user saved changes.</summary>
-    Task<bool> EditMetadataAsync(int trackId);
 
     /// <summary>Opens the Spotify import dialog. Returns the imported playlist id, if any.</summary>
     Task<int?> ImportSpotifyAsync(string? initialUrl);
@@ -135,15 +134,6 @@ public sealed class DialogService(IWindowService windows, IServiceProvider servi
             box.SelectAll();
         };
         return await ShowAsync(dialog) == ContentDialogResult.Primary ? box.Text.Trim() : null;
-    }
-
-    public async Task<bool> EditMetadataAsync(int trackId)
-    {
-        var vm = services.GetRequiredService<MetadataEditorViewModel>();
-        if (!await vm.LoadAsync(trackId)) return false;
-        var dialog = new MetadataEditorDialog(vm);
-        await ShowAsync(dialog);
-        return vm.Saved;
     }
 
     public async Task<int?> ImportSpotifyAsync(string? initialUrl)

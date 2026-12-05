@@ -146,11 +146,6 @@ public sealed partial class HomePage : Page
         if (ViewModel.AnalyzeCommand.CanExecute(null)) ViewModel.AnalyzeCommand.Execute(null);
     }
 
-    private void OnRecentTrackClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is Track track) ViewModel.PlayTrackCommand.Execute(track);
-    }
-
     private void OnRecentPlaylistClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is PlaylistSummary playlist) ViewModel.OpenPlaylistCommand.Execute(playlist);

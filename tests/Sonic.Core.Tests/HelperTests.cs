@@ -252,6 +252,18 @@ public class SpotifyReferenceTests
     [InlineData("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc", "playlist", "37i9dQZF1DXcBWIGoYBM5M")]
     [InlineData("https://open.spotify.com/intl-de/album/4aawyAB9vmqN3uQ7FjRGTy", "album", "4aawyAB9vmqN3uQ7FjRGTy")]
     [InlineData("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M", "playlist", "37i9dQZF1DXcBWIGoYBM5M")]
+    [InlineData("https://open.spotify.com/track/7ujjiwyCtgfhxX2dBJ75oJ?si=1a2b3c", "track", "7ujjiwyCtgfhxX2dBJ75oJ")]
+    [InlineData("https://open.spotify.com/intl-ru/track/7ujjiwyCtgfhxX2dBJ75oJ", "track", "7ujjiwyCtgfhxX2dBJ75oJ")]
+    [InlineData("https://open.spotify.com/intl-pt-BR/track/7ujjiwyCtgfhxX2dBJ75oJ", "track", "7ujjiwyCtgfhxX2dBJ75oJ")]
+    [InlineData("spotify:track:7ujjiwyCtgfhxX2dBJ75oJ", "track", "7ujjiwyCtgfhxX2dBJ75oJ")]
+    [InlineData("open.spotify.com/embed/track/7ujjiwyCtgfhxX2dBJ75oJ", "track", "7ujjiwyCtgfhxX2dBJ75oJ")]
+    [InlineData("https://open.spotify.com/artist/0TnOYISbd1XYRBk9myaseg?si=x", "artist", "0TnOYISbd1XYRBk9myaseg")]
+    [InlineData("spotify:artist:0TnOYISbd1XYRBk9myaseg", "artist", "0TnOYISbd1XYRBk9myaseg")]
+    [InlineData("spotify:album:4aawyAB9vmqN3uQ7FjRGTy", "album", "4aawyAB9vmqN3uQ7FjRGTy")]
+    [InlineData("https://open.spotify.com/user/someone/playlist/37i9dQZF1DXcBWIGoYBM5M", "playlist", "37i9dQZF1DXcBWIGoYBM5M")]
+    [InlineData("spotify:user:someone:playlist:37i9dQZF1DXcBWIGoYBM5M", "playlist", "37i9dQZF1DXcBWIGoYBM5M")]
+    [InlineData("https://play.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy", "album", "4aawyAB9vmqN3uQ7FjRGTy")]
+    [InlineData("https://open.spotify.com/episode/512ojhOuo1ktJprKbVcKyQ", "episode", "512ojhOuo1ktJprKbVcKyQ")]
     public void Parses_references(string input, string kind, string id)
     {
         Assert.True(SpotifyService.TryParseReference(input, out var k, out var i));

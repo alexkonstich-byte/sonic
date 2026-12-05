@@ -12,7 +12,7 @@ public interface ISpotifyService
 
     Task VerifyCredentialsAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>Loads a public playlist or album from a Spotify URL, URI or id.</summary>
+    /// <summary>Loads a song, album, playlist or artist's top songs from a Spotify link or spotify: URI.</summary>
     Task<SpotifyCollection> GetCollectionAsync(string urlOrUri, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<SpotifyTrack>> SearchTracksAsync(string query, int limit, CancellationToken cancellationToken = default);

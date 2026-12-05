@@ -27,7 +27,6 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     private readonly IDialogService _dialogs;
     private readonly IDependencyService _dependencies;
     private readonly ISpotifyService _spotify;
-    private readonly ILibraryService _library;
     private readonly IAppPaths _paths;
     private readonly IInAppNotificationService _notifications;
     private readonly LoggingLevelSwitch _levelSwitch;
@@ -47,7 +46,6 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         IDialogService dialogs,
         IDependencyService dependencies,
         ISpotifyService spotify,
-        ILibraryService library,
         IAppPaths paths,
         IInAppNotificationService notifications,
         LoggingLevelSwitch levelSwitch,
@@ -72,7 +70,6 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         _dialogs = dialogs;
         _dependencies = dependencies;
         _spotify = spotify;
-        _library = library;
         _paths = paths;
         _notifications = notifications;
         _levelSwitch = levelSwitch;
@@ -92,7 +89,6 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     public IReadOnlyList<Option<AudioFormat>> FormatOptions => Options.Formats;
     public IReadOnlyList<Option<AudioQuality>> QualityOptions => Options.Qualities;
     public IReadOnlyList<Option<DuplicateHandling>> DuplicateOptions => Options.DuplicateHandlings;
-    public ObservableCollection<string> MusicFolders { get; } = [];
 
     public string AppVersion => ShellViewModel.AppVersion;
     public string DataDirectory => _paths.DataDirectory;
@@ -718,9 +714,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     [RelayCommand]
     private void ResetVideoFilenameTemplate() => VideoFilenameTemplate = FileNameHelper.DefaultVideoTemplate;
 
-    // Library
-    [ObservableProperty] private bool _scanOnStartup;
-    [ObservableProperty] private bool _watchFolders;
+    // Duplicate songs
     [ObservableProperty] private Option<DuplicateHandling> _selectedDuplicateHandling;
 
     // Advanced
@@ -789,12 +783,8 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         ZapretAutoInstall = s.ZapretAutoInstall;
         AutoInstallTools = s.AutoInstallTools;
         ZapretSuggest = s.ZapretSuggest;
-        ScanOnStartup = s.ScanOnStartup;
-        WatchFolders = s.WatchFolders;
         SelectedDuplicateHandling = Options.Find(Options.DuplicateHandlings, s.DuplicateHandling);
         VerboseLogging = s.VerboseLogging;
-        MusicFolders.Clear();
-        foreach (var f in s.MusicFolders) MusicFolders.Add(f);
         UpdateFilenamePreview();
         _loading = false;
     }
@@ -905,14 +895,6 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
 
     partial void OnCheckForToolUpdatesChanged(bool value) => Save(s => s.CheckForToolUpdates = value);
 
-    partial void OnScanOnStartupChanged(bool value) => Save(s => s.ScanOnStartup = value);
-
-    partial void OnWatchFoldersChanged(bool value)
-    {
-        if (_loading) return;
-        _ = SaveAsync(s => s.WatchFolders = value).ContinueWith(_ => _library.ConfigureWatchers(), TaskScheduler.Default);
-    }
-
     partial void OnSelectedDuplicateHandlingChanged(Option<DuplicateHandling> value) { if (value is not null) Save(s => s.DuplicateHandling = value.Value); }
 
     partial void OnVerboseLoggingChanged(bool value)
@@ -928,7 +910,6 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         if (folder is null) return;
         DownloadDirectory = folder;
         await SaveAsync(s => s.DownloadDirectory = folder);
-        _library.ConfigureWatchers();
     }
 
     [RelayCommand]
@@ -1040,44 +1021,6 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
             s.FfmpegPathOverride = null;
         });
         await CheckToolsAsync();
-    }
-
-    [RelayCommand]
-    private async Task AddMusicFolderAsync()
-    {
-        var folder = await _windows.PickFolderAsync();
-        if (folder is null || MusicFolders.Contains(folder, StringComparer.OrdinalIgnoreCase)) return;
-        MusicFolders.Add(folder);
-        await SaveAsync(s => s.MusicFolders.Add(folder));
-        _library.ConfigureWatchers();
-        await RescanAsync();
-    }
-
-    [RelayCommand]
-    private async Task RemoveMusicFolderAsync(string folder)
-    {
-        if (!await _dialogs.ConfirmAsync("Remove folder?", $"Songs in \"{folder}\" will be removed from the library. The files themselves are not deleted.", "Remove"))
-            return;
-        MusicFolders.Remove(folder);
-        await SaveAsync(s => s.MusicFolders.RemoveAll(f => string.Equals(f, folder, StringComparison.OrdinalIgnoreCase)));
-        _library.ConfigureWatchers();
-        await _library.RemoveFolderAsync(folder);
-    }
-
-    [RelayCommand]
-    private async Task RescanAsync()
-    {
-        if (_library.IsScanning) return;
-        _notifications.ShowInfo("Scanning library", "Looking for new and changed music…");
-        try
-        {
-            var result = await Task.Run(() => _library.ScanAsync(null));
-            _notifications.ShowSuccess("Library updated", $"{result.Added} added, {result.Updated} updated, {result.Removed} removed.");
-        }
-        catch (Exception ex)
-        {
-            _notifications.ShowError("Scan failed", ex.Message);
-        }
     }
 
     [RelayCommand]

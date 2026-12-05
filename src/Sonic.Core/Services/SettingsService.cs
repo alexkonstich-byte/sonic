@@ -101,7 +101,7 @@ public sealed class SettingsService(IAppPaths paths, ILogger<SettingsService> lo
 
     /// <summary>
     /// Version 2 moved the default download folders from Music/Videos to Downloads. Settings still on the old
-    /// defaults follow the new ones; the old music folder stays in the library so nothing disappears.
+    /// defaults follow the new ones.
     /// </summary>
     internal static bool Migrate(AppSettings s, string json)
     {
@@ -111,11 +111,7 @@ public sealed class SettingsService(IAppPaths paths, ILogger<SettingsService> lo
         var oldMusic = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "Sonic");
         var oldVideo = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Sonic");
         if (string.Equals(Path.TrimEndingDirectorySeparator(s.DownloadDirectory), oldMusic, StringComparison.OrdinalIgnoreCase))
-        {
             s.DownloadDirectory = AppSettings.DefaultAudioDirectory;
-            if (Directory.Exists(oldMusic) && !s.MusicFolders.Contains(oldMusic, StringComparer.OrdinalIgnoreCase))
-                s.MusicFolders.Add(oldMusic);
-        }
 
         if (string.Equals(Path.TrimEndingDirectorySeparator(s.VideoDirectory), oldVideo, StringComparison.OrdinalIgnoreCase))
             s.VideoDirectory = AppSettings.DefaultVideoDirectory;
@@ -142,10 +138,7 @@ public sealed class SettingsService(IAppPaths paths, ILogger<SettingsService> lo
         s.SpeedLimitKBps = Math.Clamp(s.SpeedLimitKBps, 0, 1_000_000);
         if (NetworkOptions.ValidateProxy(s.ProxyUrl) is not null) s.ProxyUrl = null;
         s.ProxyUrl = string.IsNullOrWhiteSpace(s.ProxyUrl) ? null : s.ProxyUrl.Trim();
-        s.MusicFolders = s.MusicFolders
-            .Where(f => FileNameHelper.ValidateDirectory(f) is null)
-            .Select(f => Path.TrimEndingDirectorySeparator(Path.GetFullPath(f)))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        // The Music Library page was removed; settings saved with it as the start page open Home.
+        if (!Enum.IsDefined(s.StartupPage)) s.StartupPage = StartupPage.Home;
     }
 }

@@ -52,7 +52,6 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 {
     private readonly IYtDlpService _ytDlp;
     private readonly IDownloadQueueService _queue;
-    private readonly ILibraryService _library;
     private readonly IPlaylistService _playlists;
     private readonly ISpotifyService _spotify;
     private readonly ISpotifyDownloadService _spotifyDownloads;
@@ -68,7 +67,6 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     public HomeViewModel(
         IYtDlpService ytDlp,
         IDownloadQueueService queue,
-        ILibraryService library,
         IPlaylistService playlists,
         ISpotifyService spotify,
         ISpotifyDownloadService spotifyDownloads,
@@ -84,7 +82,6 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     {
         _ytDlp = ytDlp;
         _queue = queue;
-        _library = library;
         _playlists = playlists;
         _spotify = spotify;
         _spotifyDownloads = spotifyDownloads;
@@ -122,8 +119,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         });
         SearchResults.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasSearchResults));
 
-        library.LibraryChanged += (_, _) => dispatcher.Post(() => _ = LoadRecentAsync());
-        playlists.PlaylistsChanged += (_, _) => dispatcher.Post(() => _ = LoadRecentAsync());
+        playlists.PlaylistsChanged += (_, _) => dispatcher.Post(() => _ = LoadRecentPlaylistsAsync());
     }
 
     public DownloadsStore Downloads { get; }
@@ -131,13 +127,12 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     public IReadOnlyList<Option<AudioFormat>> FormatOptions => Options.Formats;
     public IReadOnlyList<Option<AudioQuality>> QualityOptions => Options.Qualities;
 
-    public ObservableCollection<Track> RecentTracks { get; } = [];
     public ObservableCollection<PlaylistSummary> RecentPlaylists { get; } = [];
     public ObservableCollection<FormatChoice> SourceFormats { get; } = [];
     public ObservableCollection<PlaylistItemChoice> PlaylistItems { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SourceName), nameof(SourceGlyph), nameof(HasUrl), nameof(IsSpotifyUrl), nameof(AnalyzeButtonText), nameof(IsSearchQuery), nameof(CanQuickDownload))]
+    [NotifyPropertyChangedFor(nameof(SourceName), nameof(SourceGlyph), nameof(HasUrl), nameof(IsSpotifyUrl), nameof(IsSpotifySongList), nameof(AnalyzeButtonText), nameof(IsSearchQuery), nameof(CanQuickDownload))]
     [NotifyCanExecuteChangedFor(nameof(AnalyzeCommand))]
     private string _url = string.Empty;
 
@@ -188,7 +183,6 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
     [ObservableProperty] private FormatChoice? _selectedSourceFormat;
     [ObservableProperty] private int _selectedPlaylistCount;
-    [ObservableProperty] private bool _hasRecentTracks;
     [ObservableProperty] private bool _hasRecentPlaylists;
 
     // ---- Audio / video mode ----
@@ -388,6 +382,12 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     public bool HasUrl => !string.IsNullOrWhiteSpace(Url);
     public bool IsSpotifyUrl => DetectedSource == SourcePlatform.Spotify;
 
+    /// <summary>"track", "album", "playlist", "artist"… for a Spotify link in the box, otherwise null.</summary>
+    private string? SpotifyLinkKind => IsSpotifyUrl && SpotifyService.TryParseReference(Url, out var kind, out _) ? kind : null;
+
+    /// <summary>A Spotify link with several songs (not a single song), where numbering files makes sense.</summary>
+    public bool IsSpotifySongList => IsSpotifyUrl && SpotifyLinkKind != "track";
+
     /// <summary>Spotify playlists: name files "01 - Artist - Title" in playlist order (shared with Download all).</summary>
     public bool NumberPlaylistFiles
     {
@@ -402,7 +402,16 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     }
 
     private bool? _numberPlaylistFiles;
-    public string AnalyzeButtonText => IsSpotifyUrl ? "Download playlist" : IsSearchQuery ? "Search" : "Analyze";
+    public string AnalyzeButtonText => IsSpotifyUrl
+        ? SpotifyLinkKind switch
+        {
+            "track" => "Download song",
+            "album" => "Download album",
+            "artist" => "Download top songs",
+            "playlist" => "Download playlist",
+            _ => "Download from Spotify",
+        }
+        : IsSearchQuery ? "Search" : "Analyze";
     public string SourceName => HasUrl ? SourceDetector.GetDisplayName(DetectedSource) : string.Empty;
     public string SourceGlyph => Glyphs.ForSource(DetectedSource);
 
@@ -436,7 +445,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
     public async Task OnNavigatedToAsync(object? parameter)
     {
-        await LoadRecentAsync();
+        await LoadRecentPlaylistsAsync();
         // Opened with a link (clipboard offer, sonic:// link, YouTube page…): analyze it right away.
         if (parameter is string url && !string.IsNullOrWhiteSpace(url))
         {
@@ -447,15 +456,10 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
     public void OnNavigatedFrom() { }
 
-    private async Task LoadRecentAsync()
+    private async Task LoadRecentPlaylistsAsync()
     {
         try
         {
-            var tracks = await _library.GetRecentlyAddedAsync(8);
-            RecentTracks.Clear();
-            foreach (var t in tracks) RecentTracks.Add(t);
-            HasRecentTracks = RecentTracks.Count > 0;
-
             var playlists = await _playlists.GetPlaylistsAsync();
             RecentPlaylists.Clear();
             foreach (var p in playlists.Where(p => p.SourceType == PlaylistSource.Spotify).OrderByDescending(p => p.CreatedAt).Take(4))
@@ -464,7 +468,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Loading recent items failed");
+            _logger.LogError(ex, "Loading recent playlists failed");
         }
     }
 
@@ -595,7 +599,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     }
 
     /// <summary>
-    /// Spotify playlist or album link: import it as a playlist, link songs that are already on disk and queue the rest
+    /// Spotify song, album, playlist or artist link: import it as a playlist (an artist gives their top songs), link songs that are already on disk and queue the rest
     /// from YouTube with the current audio options — no dialogs.
     /// </summary>
     private async Task DownloadSpotifyAsync(string url)
@@ -634,7 +638,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         _analyzeCts = new CancellationTokenSource();
         var token = _analyzeCts.Token;
         IsAnalyzing = true;
-        AnalyzingText = "Loading the playlist from Spotify…";
+        AnalyzingText = "Loading from Spotify…";
         AnalysisError = null;
         Analysis = null;
         PreviousDownload = null;
@@ -651,7 +655,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
             if (token.IsCancellationRequested) return;
             Url = string.Empty;
 
-            var have = r.InLibrary + r.Linked;
+            var have = r.AlreadyDownloaded + r.Linked;
             var parts = new List<string>();
             if (r.Queued > 0) parts.Add($"{Format.Count(r.Queued, "song")} queued");
             if (have > 0) parts.Add($"{have} already downloaded");
@@ -684,7 +688,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         catch (Exception ex)
         {
             _logger.LogError(ex, "Spotify download failed");
-            AnalysisError = "Something went wrong while downloading the playlist: " + ex.Message;
+            AnalysisError = "Something went wrong while downloading from Spotify: " + ex.Message;
         }
         finally
         {
@@ -794,28 +798,6 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     }
 
     [RelayCommand]
-    private async Task ScanLibraryAsync()
-    {
-        if (_library.IsScanning)
-        {
-            _notifications.ShowInfo("Already scanning", "The library is being scanned.");
-            return;
-        }
-
-        _notifications.ShowInfo("Scanning library", "Looking for new and changed music…");
-        try
-        {
-            var result = await Task.Run(() => _library.ScanAsync(null));
-            _notifications.ShowSuccess("Library updated", $"{result.Added} added, {result.Updated} updated, {result.Removed} removed.");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Scan failed");
-            _notifications.ShowError("Scan failed", ex.Message);
-        }
-    }
-
-    [RelayCommand]
     private void Navigate(string page)
     {
         if (Enum.TryParse<PageKey>(page, out var key)) _navigation.NavigateTo(key);
@@ -823,7 +805,4 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
     [RelayCommand]
     private void OpenPlaylist(PlaylistSummary playlist) => _navigation.NavigateTo(PageKey.PlaylistDetail, playlist.Id);
-
-    [RelayCommand]
-    private Task PlayTrack(Track track) => App.GetService<PlayerViewModel>().PlayTrackAsync(track, RecentTracks.ToList());
 }

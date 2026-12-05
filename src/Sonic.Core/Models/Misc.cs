@@ -1,11 +1,5 @@
 namespace Sonic.Core.Models;
 
-public sealed record ScanProgress(int Processed, int Total, string? CurrentFile);
-
-public sealed record ScanResult(int Added, int Updated, int Removed, int Failed);
-
-public sealed record DuplicateGroup(string Key, IReadOnlyList<Track> Tracks);
-
 /// <summary>Request to add a download to the queue.</summary>
 public sealed class DownloadRequest
 {
@@ -38,10 +32,4 @@ public sealed class DownloadChangedEventArgs(DownloadItem item, DownloadChangeKi
 {
     public DownloadItem Item { get; } = item;
     public DownloadChangeKind Kind { get; } = kind;
-}
-
-public sealed class LibraryChangedEventArgs(IReadOnlyCollection<int>? changedTrackIds = null) : EventArgs
-{
-    /// <summary>Ids of changed tracks, or null when the change is broad (scan, bulk removal).</summary>
-    public IReadOnlyCollection<int>? ChangedTrackIds { get; } = changedTrackIds;
 }

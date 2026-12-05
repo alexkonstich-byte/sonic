@@ -97,6 +97,48 @@ public sealed class SpotifyUserTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Song_links_become_a_one_song_collection()
+    {
+        await _sp.GetRequiredService<ISettingsService>().SetSpotifyCredentialsAsync("test-client", "secret");
+        var spotify = _sp.GetRequiredService<ISpotifyService>();
+
+        var song = await spotify.GetCollectionAsync("https://open.spotify.com/intl-ru/track/7ujjiwyCtgfhxX2dBJ75oJ?si=abc");
+
+        Assert.Equal(Sonic.Core.Models.SpotifyCollectionKind.Track, song.Kind);
+        Assert.Equal("Artist T – Song T", song.Name);
+        var track = Assert.Single(song.Tracks);
+        Assert.Equal("Song T", track.Name);
+        Assert.Equal("Artist T", track.ArtistText);
+        Assert.Equal("Album T", track.Album);
+        Assert.Equal(2021u, track.Year);
+        Assert.Equal(201, track.DurationSeconds);
+        Assert.Equal("https://i.scdn.co/t.jpg", track.ImageUrl);
+    }
+
+    [Fact]
+    public async Task Artist_links_give_the_artists_top_songs()
+    {
+        await _sp.GetRequiredService<ISettingsService>().SetSpotifyCredentialsAsync("test-client", "secret");
+        var spotify = _sp.GetRequiredService<ISpotifyService>();
+
+        var artist = await spotify.GetCollectionAsync("spotify:artist:0TnOYISbd1XYRBk9myaseg");
+
+        Assert.Equal(Sonic.Core.Models.SpotifyCollectionKind.Artist, artist.Kind);
+        Assert.Equal("Artist's top songs", artist.KindName);
+        Assert.Equal("Pitbull – top songs", artist.Name);
+        Assert.Equal(["Hit 1", "Hit 2"], artist.Tracks.Select(t => t.Name));
+    }
+
+    [Fact]
+    public async Task Podcast_links_are_refused_with_a_clear_message()
+    {
+        await _sp.GetRequiredService<ISettingsService>().SetSpotifyCredentialsAsync("test-client", "secret");
+        var spotify = _sp.GetRequiredService<ISpotifyService>();
+        var ex = await Assert.ThrowsAsync<SpotifyException>(() => spotify.GetCollectionAsync("https://open.spotify.com/episode/512ojhOuo1ktJprKbVcKyQ"));
+        Assert.Contains("podcast", ex.Message);
+    }
+
+    [Fact]
     public async Task A_silent_preconnect_socket_does_not_abort_the_sign_in()
     {
         SpotifyService.ConnectionReadTimeout = TimeSpan.FromMilliseconds(300);
@@ -176,6 +218,17 @@ public sealed class SpotifyUserTests : IAsyncLifetime
                 "https://api.spotify.com/v1/playlists/3Vse16tpsoaQcDdCI2cCJI/items?limit=50" => Json("""
                     {"total":1,"next":null,"items":[
                       {"added_at":"2026-11-18T10:00:00Z","item":{"type":"track","id":"a","name":"Song A","duration_ms":200000,"artists":[{"name":"Artist A"}],"album":{"name":"Album A","images":[]}}}]}
+                    """),
+                "https://api.spotify.com/v1/tracks/7ujjiwyCtgfhxX2dBJ75oJ" => Json("""
+                    {"id":"7ujjiwyCtgfhxX2dBJ75oJ","name":"Song T","duration_ms":201000,"track_number":3,"artists":[{"name":"Artist T"}],
+                     "album":{"name":"Album T","release_date":"2021-05-01","artists":[{"name":"Artist T"}],"images":[{"url":"https://i.scdn.co/t.jpg","width":640}]},
+                     "external_urls":{"spotify":"https://open.spotify.com/track/7ujjiwyCtgfhxX2dBJ75oJ"}}
+                    """),
+                "https://api.spotify.com/v1/artists/0TnOYISbd1XYRBk9myaseg" => Json("""{"id":"0TnOYISbd1XYRBk9myaseg","name":"Pitbull","images":[]}"""),
+                "https://api.spotify.com/v1/artists/0TnOYISbd1XYRBk9myaseg/top-tracks?market=US" => Json("""
+                    {"tracks":[
+                      {"id":"h1","name":"Hit 1","duration_ms":200000,"artists":[{"name":"Pitbull"}],"album":{"name":"A1","images":[]}},
+                      {"id":"h2","name":"Hit 2","duration_ms":210000,"artists":[{"name":"Pitbull"}],"album":{"name":"A2","images":[]}}]}
                     """),
                 "https://api.spotify.com/v1/me" => Json("""{"id":"u1","display_name":"Tester"}"""),
                 "https://api.spotify.com/v1/me/tracks?limit=50" => Json("""

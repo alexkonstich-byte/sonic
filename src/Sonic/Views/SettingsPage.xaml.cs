@@ -28,7 +28,6 @@ public sealed partial class SettingsPage : Page
             "integrations" => IntegrationsHeader,
             "downloads" => DownloadsHeader,
             "video" => VideoHeader,
-            "library" => LibraryHeader,
             _ => null,
         };
         if (target is not null)
@@ -37,11 +36,6 @@ public sealed partial class SettingsPage : Page
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
                 () => target.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = true }));
         }
-    }
-
-    private void OnRemoveFolderClick(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.Tag is string folder) ViewModel.RemoveMusicFolderCommand.Execute(folder);
     }
 
     private void OnDeletePresetClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)

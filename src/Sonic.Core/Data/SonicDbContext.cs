@@ -41,10 +41,7 @@ public sealed class SonicDbContext(DbContextOptions<SonicDbContext> options) : D
             e.Property(x => x.FilePath).IsRequired().UseCollation("NOCASE");
             e.HasIndex(x => x.FilePath).IsUnique();
             e.HasIndex(x => x.NormalizedKey);
-            e.HasIndex(x => x.DateAdded);
             e.Ignore(x => x.DisplayArtist);
-            e.Ignore(x => x.DisplayAlbum);
-            e.Ignore(x => x.GroupingArtist);
         });
 
         b.Entity<Playlist>(e =>

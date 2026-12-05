@@ -85,7 +85,7 @@ public sealed partial class DownloadItemViewModel : ObservableObject
             DownloadStatus.Downloading or DownloadStatus.Converting or DownloadStatus.Tagging => m.StageText ?? Format.StatusText(m.Status),
             DownloadStatus.Queued when m.StageText is { } stage && stage.StartsWith("Retrying", StringComparison.Ordinal) => stage,
             DownloadStatus.Queued when m.StageText == "Interrupted" => "Waiting to resume",
-            DownloadStatus.Skipped => "Already in library",
+            DownloadStatus.Skipped => "Already downloaded",
             _ => Format.StatusText(m.Status),
         };
 

@@ -14,7 +14,7 @@ public static partial class FileDrag
 
     /// <summary>
     /// Adds the files to the drag.
-    /// Plain lists offer only "copy", so dropping on the same drive never moves a file out of the library.
+    /// Plain lists offer only "copy", so dropping on the same drive never moves a file out of its folder.
     /// Reorderable lists must keep "move" for reordering; they hand out hard links (or copies) in a staging
     /// folder instead, so an app that moves the dropped file only moves the link.
     /// </summary>

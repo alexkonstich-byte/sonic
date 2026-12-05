@@ -41,13 +41,12 @@ public static class Options
     [
         new(StartupPage.Home, "Home"),
         new(StartupPage.Downloads, "Downloads"),
-        new(StartupPage.Library, "Music Library"),
     ];
 
     public static IReadOnlyList<Option<DuplicateHandling>> DuplicateHandlings { get; } =
     [
         new(DuplicateHandling.KeepBoth, "Download anyway"),
-        new(DuplicateHandling.Skip, "Skip songs already in the library"),
+        new(DuplicateHandling.Skip, "Skip songs already downloaded"),
     ];
 
     public static IReadOnlyList<Option<VideoContainer>> Containers { get; } =

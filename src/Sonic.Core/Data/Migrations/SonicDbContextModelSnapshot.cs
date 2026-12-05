@@ -271,9 +271,6 @@ namespace Sonic.Core.Data.Migrations
                     b.Property<string>("Genre")
                         .HasColumnType("TEXT");
 
-                    b.Property<bool>("IsFavorite")
-                        .HasColumnType("INTEGER");
-
                     b.Property<string>("NormalizedKey")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -295,8 +292,6 @@ namespace Sonic.Core.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("DateAdded");
 
                     b.HasIndex("FilePath")
                         .IsUnique();

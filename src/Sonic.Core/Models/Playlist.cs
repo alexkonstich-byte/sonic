@@ -17,7 +17,7 @@ public class Playlist
 
 /// <summary>
 /// A playlist row. It can point at a local <see cref="Track"/> and/or carry external metadata
-/// (for example from Spotify) for tracks that are not in the local library yet.
+/// (for example from Spotify) for songs that are not downloaded yet.
 /// </summary>
 public class PlaylistEntry
 {

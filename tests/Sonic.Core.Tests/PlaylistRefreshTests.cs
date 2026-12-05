@@ -31,18 +31,12 @@ public sealed class PlaylistRefreshTests : IAsyncLifetime
         await _sp.GetRequiredService<IDatabaseInitializer>().InitializeAsync();
         var music = Path.Combine(_root, "music");
         Directory.CreateDirectory(music);
-        await settings.UpdateAsync(s =>
-        {
-            s.DownloadDirectory = music;
-            s.MusicFolders = [];
-            s.WatchFolders = false;
-        });
+        await settings.UpdateAsync(s => s.DownloadDirectory = music);
     }
 
     public async Task DisposeAsync()
     {
         await _sp.GetRequiredService<IDownloadQueueService>().ShutdownAsync();
-        _sp.GetRequiredService<ILibraryService>().Dispose();
         await _sp.DisposeAsync();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         try { Directory.Delete(_root, true); } catch (IOException) { }
@@ -148,30 +142,6 @@ public sealed class PlaylistRefreshTests : IAsyncLifetime
     [InlineData(@"{artist}\{album}\{title}", 1, 2, @"{artist}\{album}\01 - {title}")]
     public void Number_prefix_goes_on_the_file_name(string template, int number, int digits, string expected) =>
         Assert.Equal(expected, Sonic.Core.Helpers.FileNameHelper.WithNumberPrefix(template, number, digits));
-
-    [Fact]
-    public async Task Scan_keeps_tracks_on_offline_drives_and_missing_music_folders()
-    {
-        var settings = _sp.GetRequiredService<ISettingsService>();
-        var tracks = _sp.GetRequiredService<ITrackRepository>();
-        var offlineFolder = Path.Combine(_root, "nas-share");
-        await settings.UpdateAsync(s => s.MusicFolders = [offlineFolder]);
-
-        var letter = "ZYXWVUTSRQPONMLKJIHG".First(c => !Directory.Exists($"{c}:\\"));
-        var deleted = Path.Combine(_root, "music", "deleted.mp3");
-        var onUnpluggedDrive = $"{letter}:\\Music\\song.mp3";
-        var inOfflineFolder = Path.Combine(offlineFolder, "song.mp3");
-        foreach (var path in new[] { deleted, onUnpluggedDrive, inOfflineFolder })
-            await tracks.UpsertAsync(new Track { FilePath = path, Title = Path.GetFileName(path), NormalizedKey = "|" + path });
-
-        var result = await _sp.GetRequiredService<ILibraryService>().ScanAsync(null);
-
-        Assert.Equal(1, result.Removed);
-        var left = (await tracks.GetAllAsync()).Select(t => t.FilePath).ToList();
-        Assert.DoesNotContain(deleted, left);
-        Assert.Contains(onUnpluggedDrive, left);
-        Assert.Contains(inOfflineFolder, left);
-    }
 
     /// <summary>Search fails for the queries in <see cref="FailFor"/> and finds nothing for the rest.</summary>
     private sealed class FailingYtDlp : IYtDlpService

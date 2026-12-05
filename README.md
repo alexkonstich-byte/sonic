@@ -1,11 +1,11 @@
 # Sonic
 
-A native Windows 10/11 app for downloading music and video and keeping a local music library — built on yt-dlp and FFmpeg,
+A native Windows 10/11 app for downloading music and video — built on yt-dlp and FFmpeg,
 with a Fluent (Mica, light/dark) interface.
 
 **Install:** download **SonicMusic-win-Setup.exe** from the latest [release](https://github.com/alexkonstich-byte/sonic/releases).
 It installs per user (no administrator rights) into `%LOCALAPPDATA%\SonicMusic`, adds Start menu and desktop shortcuts,
-and updates itself. Your library and settings live separately in `%LOCALAPPDATA%\Sonic` and survive updates and uninstall.
+and updates itself. Your settings and playlists live separately in `%LOCALAPPDATA%\Sonic` and survive updates and uninstall.
 
 ---
 
@@ -75,27 +75,19 @@ and updates itself. Your library and settings live separately in `%LOCALAPPDATA%
   appear when downloads finish in the background.
 - **Speed limit and proxy** (http/https/socks), used for every download.
 
-### Library
-
-- Scans your music folders (Downloads\Sonic and any you add), watches them for changes, and reads tags and artwork.
-- **Views:** songs (sort, search, filter by format), albums and artists, plus **duplicate detection** (same
-  artist/title across files).
-- **Edit metadata** for any song, including artwork. You can pick an image, **Find cover online** (iTunes/Deezer
-  candidates), or look tags up on Spotify. Right-click › **Find album art** fixes covers for many songs at once.
-- **Favorites**, remove from library, or move files to the Recycle Bin.
-- **Drag songs out** of the library or a playlist into Explorer, Telegram, Discord, a DAW and so on.
-  Dropping never moves a file out of your library.
-
 ### Playlists and Spotify
 
-- Create local playlists, add songs from the library, reorder by drag and drop, and export them as M3U.
-- **Import from Spotify:** paste a public playlist or album link to get every song's metadata through the official
+- Create local playlists, reorder by drag and drop, and export them as M3U.
+- **Drag songs out** of a playlist into Explorer, Telegram, Discord, a DAW and so on. Dropping never moves a file out
+  of its folder.
+- **Import from Spotify:** paste any Spotify link — a song, album, playlist or artist (their top
+  songs), as an open.spotify.com link or a spotify: URI — to get every song's metadata through the official
   Spotify Web API (your own Client ID and Secret). Spotify audio is never accessed.
-- **Paste and go:** paste a Spotify playlist or album link on Home (Ctrl+V, Paste, or straight into the box) and Sonic
+- **Paste and go:** paste any Spotify link on Home (Ctrl+V, Paste, or straight into the box) and Sonic
   downloads it right away: it imports the playlist, skips songs you already have and queues the rest from YouTube with
   the current audio format and folder. Progress shows on Home, and a summary appears when everything is queued.
-- **Download all:** pick a folder and Sonic scans it, including subfolders, plus your whole library for songs that already
-  exist. It matches by tags or "Artist - Title" file names, ignores suffixes like "- Remastered 2011" or "(Radio Edit)",
+- **Download all:** pick a folder and Sonic scans it, including subfolders, plus every song Sonic downloaded before, for songs that
+  already exist. It matches by tags or "Artist - Title" file names, ignores suffixes like "- Remastered 2011" or "(Radio Edit)",
   and checks the length. Songs it finds are linked instead of downloaded again. The rest is searched on YouTube (closest
   length, skipping karaoke/cover/live uploads) and queued into that folder. Songs that weren't found are listed so you
   can use **Find source** on them.
@@ -105,8 +97,8 @@ and updates itself. Your library and settings live separately in `%LOCALAPPDATA%
 - **Liked Songs:** sign in with your Spotify account (Settings › Integrations › Spotify; add the shown Redirect URI to
   your Spotify app) and Sonic checks your Liked Songs every 30 minutes. New likes, or all of them, are found on YouTube
   and downloaded into the folder you pick; songs you already have are linked. They appear in a "Liked Songs" playlist.
-  Sonic only reads your library.
-- **Match with library** links playlist entries to files you already have. **Refresh from Spotify** picks up changes to
+  Sonic only reads your Spotify library.
+- **Match downloaded songs** links playlist entries to files you already have. **Refresh from Spotify** picks up changes to
   the playlist.
 
 ### YouTube account
@@ -140,7 +132,7 @@ and updates itself. Your library and settings live separately in `%LOCALAPPDATA%
 
 | What | Where |
 | --- | --- |
-| Settings, library database, logs, tools | `%LOCALAPPDATA%\Sonic` (`settings.json`, `sonic.db`, `logs\`, `tools\`) |
+| Settings, playlist database, logs, tools | `%LOCALAPPDATA%\Sonic` (`settings.json`, `sonic.db`, `logs\`, `tools\`) |
 | App | `%LOCALAPPDATA%\SonicMusic` |
 | Downloads | `Downloads\Sonic` (audio), `Downloads\Sonic\Video` (video), or any folder you choose |
 
@@ -151,7 +143,7 @@ streaming services, and yt-dlp refuses DRM-protected media. The interface is Eng
 
 ## Architecture
 
-- **Sonic.Core** (.NET 10, no UI) holds the services behind interfaces: download queue and pipeline (yt-dlp → FFmpeg → TagLib#), library and playlists (EF Core + SQLite), Spotify/iTunes/Deezer clients, settings, tool installer and zapret.
+- **Sonic.Core** (.NET 10, no UI) holds the services behind interfaces: download queue and pipeline (yt-dlp → FFmpeg → TagLib#), playlists and downloaded-song records (EF Core + SQLite), Spotify/iTunes/Deezer clients, settings, tool installer and zapret.
 - **Sonic** (WinUI 3 / Windows App SDK, unpackaged) is MVVM on CommunityToolkit.Mvvm with `x:Bind`. It runs in a .NET Generic Host with dependency injection and Serilog, is single-instance via `AppInstance`, and adds tray, hotkeys, toasts and the player on top.
 - External tools run through an async process runner inside a Windows Job Object, so child processes die with Sonic. Progress comes from yt-dlp's `--progress-template` and FFmpeg's `-progress`.
 - **SonicShare.exe** is a small helper that alone carries the package identity used for the Share menu. Velopack builds the installer and delta updates from GitHub Releases (`scripts/release.ps1 -Version x.y.z -Publish`).

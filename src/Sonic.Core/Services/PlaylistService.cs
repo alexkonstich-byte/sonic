@@ -42,30 +42,6 @@ public sealed class PlaylistService(
         Raise();
     }
 
-    public async Task AddTracksAsync(int playlistId, IReadOnlyCollection<int> trackIds, CancellationToken cancellationToken = default)
-    {
-        var entries = new List<PlaylistEntry>();
-        foreach (var id in trackIds)
-        {
-            var t = await tracks.GetAsync(id, cancellationToken).ConfigureAwait(false);
-            if (t is null) continue;
-            entries.Add(new PlaylistEntry
-            {
-                TrackId = t.Id,
-                Title = t.Title,
-                Artist = t.Artist,
-                Album = t.Album,
-                AlbumArtist = t.AlbumArtist,
-                TrackNumber = t.TrackNumber,
-                Year = t.Year,
-                DurationSeconds = t.DurationSeconds,
-            });
-        }
-
-        await playlists.AddEntriesAsync(playlistId, entries, cancellationToken).ConfigureAwait(false);
-        Raise();
-    }
-
     public async Task<IReadOnlyList<PlaylistEntry>> AddExternalEntriesAsync(int playlistId, IReadOnlyList<PlaylistEntry> entries, CancellationToken cancellationToken = default)
     {
         foreach (var e in entries) e.TrackId = null;
@@ -89,7 +65,7 @@ public sealed class PlaylistService(
 
     public async Task<Playlist> ImportSpotifyAsync(SpotifyCollection collection, CancellationToken cancellationToken = default)
     {
-        var externalId = (collection.IsAlbum ? "album:" : "playlist:") + collection.Id;
+        var externalId = collection.Kind.ToString().ToLowerInvariant() + ":" + collection.Id;
         var existing = await playlists.FindExternalAsync(PlaylistSource.Spotify, externalId, cancellationToken).ConfigureAwait(false);
 
         // Keep links to local tracks when refreshing an existing import.
@@ -149,12 +125,12 @@ public sealed class PlaylistService(
         await playlists.ReplaceEntriesAsync(playlistId, entries, cancellationToken).ConfigureAwait(false);
         var matched = await MatchCoreAsync(playlistId, cancellationToken).ConfigureAwait(false);
         logger.LogInformation("Imported Spotify {Kind} '{Name}' with {Count} tracks ({Matched} matched locally)",
-            collection.IsAlbum ? "album" : "playlist", collection.Name, entries.Count, matched);
+            collection.Kind, collection.Name, entries.Count, matched);
         Raise();
         return (await playlists.GetWithEntriesAsync(playlistId, cancellationToken).ConfigureAwait(false))!;
     }
 
-    public async Task<int> MatchWithLibraryAsync(int playlistId, CancellationToken cancellationToken = default)
+    public async Task<int> MatchWithDownloadsAsync(int playlistId, CancellationToken cancellationToken = default)
     {
         var count = await MatchCoreAsync(playlistId, cancellationToken).ConfigureAwait(false);
         if (count > 0) Raise();
@@ -168,8 +144,8 @@ public sealed class PlaylistService(
         var unmatched = playlist.Entries.Where(e => e.TrackId is null).ToList();
         if (unmatched.Count == 0) return 0;
 
-        var library = await tracks.GetAllAsync(cancellationToken).ConfigureAwait(false);
-        var byKey = library.GroupBy(t => t.NormalizedKey).ToDictionary(g => g.Key, g => g.ToList());
+        var downloaded = await tracks.GetAllAsync(cancellationToken).ConfigureAwait(false);
+        var byKey = downloaded.GroupBy(t => t.NormalizedKey).ToDictionary(g => g.Key, g => g.ToList());
         var matched = 0;
         foreach (var entry in unmatched)
         {

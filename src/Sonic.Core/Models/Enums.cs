@@ -102,7 +102,7 @@ public enum DuplicateHandling
 {
     /// <summary>Download anyway and keep both files.</summary>
     KeepBoth = 0,
-    /// <summary>Skip downloads whose artist/title already exist in the library.</summary>
+    /// <summary>Skip downloads whose artist/title match a song Sonic already downloaded.</summary>
     Skip = 1,
 }
 
@@ -110,7 +110,6 @@ public enum StartupPage
 {
     Home = 0,
     Downloads = 1,
-    Library = 2,
 }
 
 public enum PlaylistSource

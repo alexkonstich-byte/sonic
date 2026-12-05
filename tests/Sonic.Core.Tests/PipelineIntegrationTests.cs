@@ -31,11 +31,7 @@ public sealed class PipelineIntegrationTests(ITestOutputHelper output) : IAsyncL
 
         var settings = _sp.GetRequiredService<ISettingsService>();
         await settings.LoadAsync();
-        await settings.UpdateAsync(s =>
-        {
-            s.DownloadDirectory = Path.Combine(_root, "music");
-            s.MusicFolders = [];
-        });
+        await settings.UpdateAsync(s => s.DownloadDirectory = Path.Combine(_root, "music"));
         await _sp.GetRequiredService<IDatabaseInitializer>().InitializeAsync();
         await _sp.GetRequiredService<IDependencyService>().RefreshAsync(checkForUpdates: false);
     }
@@ -92,7 +88,7 @@ public sealed class PipelineIntegrationTests(ITestOutputHelper output) : IAsyncL
         Assert.NotNull(meta.Artwork);
         Assert.InRange(meta.DurationSeconds, 15, 25);
 
-        var tracks = await _sp.GetRequiredService<ILibraryService>().GetTracksAsync();
+        var tracks = await _sp.GetRequiredService<ITrackStore>().GetTracksAsync();
         Assert.Contains(tracks, t => string.Equals(t.FilePath, result.FilePath, StringComparison.OrdinalIgnoreCase) && t.ArtworkPath is not null);
 
         // A second download of the same item must not overwrite the first file.
@@ -169,8 +165,8 @@ public sealed class PipelineIntegrationTests(ITestOutputHelper output) : IAsyncL
             Assert.Contains("rus", streams.StandardOutput);
         }
 
-        // Videos stay out of the music library.
-        Assert.DoesNotContain(await _sp.GetRequiredService<ILibraryService>().GetTracksAsync(), t => t.FilePath == result.FilePath);
+        // Videos are not recorded as songs.
+        Assert.DoesNotContain(await _sp.GetRequiredService<ITrackStore>().GetTracksAsync(), t => t.FilePath == result.FilePath);
     }
 
     [SkippableFact]

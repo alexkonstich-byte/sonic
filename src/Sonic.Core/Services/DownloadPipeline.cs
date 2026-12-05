@@ -10,7 +10,7 @@ public sealed class DownloadPipeline(
     IYtDlpService ytDlp,
     IFfmpegService ffmpeg,
     IMetadataService metadata,
-    ILibraryService library,
+    ITrackStore trackStore,
     IPlaylistService playlists,
     ISettingsService settings,
     IAppPaths paths,
@@ -46,7 +46,7 @@ public sealed class DownloadPipeline(
             return;
         }
 
-        // Skip early when we already know the artist/title and the library has it.
+        // Skip early when we already know the artist/title and that song was downloaded before.
         if (s.DuplicateHandling == DuplicateHandling.Skip && await TrySkipDuplicateAsync(item, item.Hints?.Artist ?? item.Artist, item.Hints?.Title, cancellationToken).ConfigureAwait(false))
             return;
 
@@ -120,7 +120,7 @@ public sealed class DownloadPipeline(
             metadata.Write(converted, tags, overwriteAll: false);
         }, cancellationToken).ConfigureAwait(false);
 
-        // 4. Move into the library folder without overwriting anything.
+        // 4. Move into the download folder without overwriting anything.
         cancellationToken.ThrowIfCancellationRequested();
         var relative = FileNameHelper.ExpandTemplate(item.FilenameTemplate, tags, info?.Uploader, info?.Id) + Path.GetExtension(converted);
         var destination = MoveToDestination(converted, Path.Combine(item.OutputDirectory, relative));
@@ -128,17 +128,17 @@ public sealed class DownloadPipeline(
         item.TotalBytes = new FileInfo(destination).Length;
         logger.LogInformation("Saved {File}", destination);
 
-        // 5. Add to the library and link to a playlist entry if requested.
+        // 5. Remember the file and link it to a playlist entry if requested.
         try
         {
-            var track = await library.ImportFileAsync(destination, item.Url, CancellationToken.None).ConfigureAwait(false);
+            var track = await trackStore.ImportFileAsync(destination, item.Url, CancellationToken.None).ConfigureAwait(false);
             if (track is not null && item.PlaylistEntryId is { } entryId)
                 await playlists.LinkEntryAsync(entryId, track.Id, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            // The file is saved; a library refresh can pick it up later.
-            logger.LogError(ex, "Downloaded file could not be added to the library");
+            // The file is saved; only playlist linking and duplicate detection miss it.
+            logger.LogError(ex, "Downloaded file could not be recorded");
         }
 
         item.Progress = 100;
@@ -289,13 +289,13 @@ public sealed class DownloadPipeline(
     private async Task<bool> TrySkipDuplicateAsync(DownloadItem item, string? artist, string? title, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(artist) || string.IsNullOrWhiteSpace(title)) return false;
-        var existing = await library.FindByKeyAsync(artist, title, ct).ConfigureAwait(false);
+        var existing = await trackStore.FindByKeyAsync(artist, title, ct).ConfigureAwait(false);
         if (existing is null) return false;
 
-        logger.LogInformation("Skipping {Artist} - {Title}: already in library at {Path}", artist, title, existing.FilePath);
+        logger.LogInformation("Skipping {Artist} - {Title}: already downloaded to {Path}", artist, title, existing.FilePath);
         item.Status = DownloadStatus.Skipped;
         item.FilePath = existing.FilePath;
-        item.ErrorMessage = "Already in your library";
+        item.ErrorMessage = "Already downloaded";
         item.Progress = 100;
         if (item.PlaylistEntryId is { } entryId) await playlists.LinkEntryAsync(entryId, existing.Id, ct).ConfigureAwait(false);
         return true;

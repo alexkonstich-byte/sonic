@@ -167,13 +167,11 @@ public partial class App : Application
         builder.Services.AddSingleton<PlayerViewModel>();
         builder.Services.AddSingleton<HomeViewModel>();
         builder.Services.AddSingleton<DownloadsViewModel>();
-        builder.Services.AddSingleton<LibraryViewModel>();
         builder.Services.AddSingleton<PlaylistsViewModel>();
         builder.Services.AddSingleton<HistoryViewModel>();
         builder.Services.AddSingleton<SettingsViewModel>();
         builder.Services.AddSingleton<YouTubeViewModel>();
         builder.Services.AddTransient<PlaylistDetailViewModel>();
-        builder.Services.AddTransient<MetadataEditorViewModel>();
         builder.Services.AddTransient<SpotifyImportViewModel>();
         builder.Services.AddTransient<SourceSearchViewModel>();
         builder.Services.AddTransient<ToolInstallViewModel>();
@@ -232,10 +230,6 @@ public partial class App : Application
             // Launched by a sonic:// link while Sonic wasn't running.
             await GetService<IActivationService>().HandleArgumentsAsync(string.Join(' ', Environment.GetCommandLineArgs().Skip(1)));
             await GetService<ShareIntegrationService>().UpdateRegistrationAsync();
-
-            var library = GetService<ILibraryService>();
-            library.ConfigureWatchers();
-            if (settings.ScanOnStartup) await Task.Run(() => library.ScanAsync(null));
         }
         catch (Exception ex)
         {
@@ -278,7 +272,6 @@ public partial class App : Application
         try
         {
             await GetService<IDownloadQueueService>().ShutdownAsync();
-            GetService<ILibraryService>().Dispose();
             GetService<IToastService>().Shutdown();
             GetService<ITrayService>().Dispose();
             GetService<GameModeService>().Dispose();

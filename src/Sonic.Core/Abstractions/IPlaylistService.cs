@@ -16,20 +16,18 @@ public interface IPlaylistService
 
     Task DeleteAsync(int playlistId, CancellationToken cancellationToken = default);
 
-    Task AddTracksAsync(int playlistId, IReadOnlyCollection<int> trackIds, CancellationToken cancellationToken = default);
-
-    /// <summary>Adds rows that aren't in the library yet (e.g. from a batch list). Returns them with their ids, in order.</summary>
+    /// <summary>Adds rows that aren't downloaded yet (e.g. from a batch list). Returns them with their ids, in order.</summary>
     Task<IReadOnlyList<PlaylistEntry>> AddExternalEntriesAsync(int playlistId, IReadOnlyList<PlaylistEntry> entries, CancellationToken cancellationToken = default);
 
     Task RemoveEntriesAsync(int playlistId, IReadOnlyCollection<int> entryIds, CancellationToken cancellationToken = default);
 
     Task ReorderAsync(int playlistId, IReadOnlyList<int> orderedEntryIds, CancellationToken cancellationToken = default);
 
-    /// <summary>Imports (or refreshes, if already imported) a Spotify playlist or album.</summary>
+    /// <summary>Imports (or refreshes, if already imported) a Spotify playlist, album, song or artist's top songs.</summary>
     Task<Playlist> ImportSpotifyAsync(SpotifyCollection collection, CancellationToken cancellationToken = default);
 
-    /// <summary>Links unmatched entries to library tracks with the same artist/title. Returns the number of new matches.</summary>
-    Task<int> MatchWithLibraryAsync(int playlistId, CancellationToken cancellationToken = default);
+    /// <summary>Links unmatched entries to downloaded songs with the same artist/title. Returns the number of new matches.</summary>
+    Task<int> MatchWithDownloadsAsync(int playlistId, CancellationToken cancellationToken = default);
 
     Task LinkEntryAsync(int entryId, int trackId, CancellationToken cancellationToken = default);
 
