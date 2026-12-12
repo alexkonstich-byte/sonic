@@ -128,7 +128,7 @@ public sealed class FfmpegService(
     {
         var ffmpeg = dependencies.RequireFfmpeg();
         var filter = cropToSquare
-            ? "crop='min(iw,ih)':'min(iw,ih)',scale='min(iw,1200)':-2"
+            ? "crop='min(iw,ih)':'min(iw,ih)',scale='min(iw,1200)':'min(ih,1200)'"
             : "scale='min(iw,1600)':-2";
         var result = await runner.RunAsync(new ProcessRequest
         {

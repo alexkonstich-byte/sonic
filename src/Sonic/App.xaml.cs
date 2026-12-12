@@ -22,6 +22,15 @@ public partial class App : Application
     private static IHost? _host;
     private static MainWindow? _window;
     private static int _shutdownStarted;
+    // Activations forwarded by a second instance (sonic:// links) before the queue is ready are kept here and
+    // replayed once startup has finished.
+    private static readonly Lock ActivationLock = new();
+    private static readonly List<string?> PendingActivations = [];
+    private static bool _servicesReady;
+    // Finished downloads are announced together: one toast for "12 downloads complete", one banner for failures.
+    private static readonly List<DownloadItem> CompletedBatch = [];
+    private static readonly List<DownloadItem> FailedBatch = [];
+    private static DispatcherQueueTimer? _finishedTimer;
     private readonly LoggingLevelSwitch _levelSwitch = new(LogEventLevel.Information);
 
     public App()
@@ -41,6 +50,9 @@ public partial class App : Application
 
     public static T GetService<T>() where T : notnull => Services.GetRequiredService<T>();
 
+    /// <summary>True once shutdown has started (the app is about to exit).</summary>
+    public static bool IsShuttingDown => Volatile.Read(ref _shutdownStarted) == 1;
+
     public static void BringToForeground()
     {
         if (_window is null) return;
@@ -56,11 +68,52 @@ public partial class App : Application
             Windows.ApplicationModel.Activation.IProtocolActivatedEventArgs protocol => protocol.Uri?.AbsoluteUri,
             _ => null,
         };
+        lock (ActivationLock)
+        {
+            if (!_servicesReady)
+            {
+                PendingActivations.Add(arguments);
+                return;
+            }
+        }
+
+        DispatchActivation(arguments);
+    }
+
+    private static void DispatchActivation(string? arguments)
+    {
         if (_host is null) return;
         if (arguments?.Contains("sonic:", StringComparison.OrdinalIgnoreCase) == true)
-            _ = GetService<IActivationService>().HandleArgumentsAsync(arguments);
+            GetService<IUiDispatcher>().Post(() => _ = HandleActivationAsync(arguments));
         else
             BringToForeground();
+    }
+
+    private static async Task HandleActivationAsync(string arguments)
+    {
+        try
+        {
+            await GetService<IActivationService>().HandleArgumentsAsync(arguments);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Handling a forwarded link failed");
+        }
+    }
+
+    /// <summary>Startup is done: from now on activations are handled directly; the ones that came early are replayed.</summary>
+    private static void ReplayPendingActivations()
+    {
+        List<string?> pending;
+        lock (ActivationLock)
+        {
+            _servicesReady = true;
+            pending = [.. PendingActivations];
+            PendingActivations.Clear();
+        }
+
+        if (pending.Count > 0) Log.Information("Replaying {Count} link(s) received during startup", pending.Count);
+        foreach (var arguments in pending) DispatchActivation(arguments);
     }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
@@ -77,7 +130,8 @@ public partial class App : Application
             var settings = GetService<ISettingsService>();
             await settings.LoadAsync();
             _levelSwitch.MinimumLevel = settings.Current.VerboseLogging ? LogEventLevel.Debug : LogEventLevel.Information;
-            await GetService<IDatabaseInitializer>().InitializeAsync();
+            var database = GetService<IDatabaseInitializer>();
+            await database.InitializeAsync();
 
             // Create stores before the queue loads so they receive the initial items.
             _ = GetService<DownloadsStore>();
@@ -92,6 +146,16 @@ public partial class App : Application
 
             GetService<IToastService>().Initialize();
             HookDownloadNotifications();
+            if (database.RecoveredBackupPath is { } backup)
+            {
+                GetService<IInAppNotificationService>().Show(new InAppNotification
+                {
+                    Title = "The library database was damaged",
+                    Message = $"Sonic started with a new one; download history and playlists may be missing. The damaged file was kept as {Path.GetFileName(backup)} in the data folder.",
+                    Severity = Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning,
+                });
+            }
+
             StartDesktopIntegration(settings.Current);
             _ = StartBackgroundServicesAsync(settings.Current);
         }
@@ -200,9 +264,13 @@ public partial class App : Application
             GetService<UpdateService>().Start();
             GetService<LikedSongsService>().Start();
             ProtocolRegistration.Apply(settings.ProtocolHandler);
+            var protocolHandler = settings.ProtocolHandler;
             GetService<ISettingsService>().Changed += (_, s) =>
             {
                 GetService<IUiDispatcher>().Post(tray.ApplySettings);
+                // Registry writes only when the option actually changed, not on every settings save.
+                if (s.ProtocolHandler == protocolHandler) return;
+                protocolHandler = s.ProtocolHandler;
                 ProtocolRegistration.Apply(s.ProtocolHandler);
             };
         }
@@ -216,26 +284,56 @@ public partial class App : Application
     {
         var logger = GetService<ILogger<App>>();
         var notifications = GetService<IInAppNotificationService>();
+        var dependencies = GetService<IDependencyService>();
         try
         {
-            // Tools first: finding them takes a moment, while starting zapret waits for the administrator prompt.
-            var dependencies = GetService<IDependencyService>();
-            await Task.Run(() => dependencies.RefreshAsync(settings.CheckForToolUpdates));
-            // Installs missing tools automatically, then starts zapret ("Start with Sonic") or fetches it only if
-            // YouTube turns out to be blocked — never while a VPN is on.
-            _ = GetService<IUiDispatcher>().RunAsync(() => GetService<IToolSetupService>().RunAsync());
+            // Find the tools locally first (fast, no network), so the queue can start right away.
+            await Task.Run(() => dependencies.RefreshAsync(checkForUpdates: false));
 
             await Task.Run(() => GetService<IDownloadQueueService>().InitializeAsync());
             GetService<GameModeService>().Start();
 
             // Launched by a sonic:// link while Sonic wasn't running.
             await GetService<IActivationService>().HandleArgumentsAsync(string.Join(' ', Environment.GetCommandLineArgs().Skip(1)));
-            await GetService<ShareIntegrationService>().UpdateRegistrationAsync();
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Background startup failed");
             notifications.ShowError("Startup problem", ex.Message);
+        }
+        finally
+        {
+            ReplayPendingActivations();
+        }
+
+        try
+        {
+            await GetService<ShareIntegrationService>().UpdateRegistrationAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Share menu registration check failed");
+        }
+
+        // Online part last, in the background: update checks, then automatic installs and zapret ("Start with
+        // Sonic", or fetched only if YouTube turns out to be blocked — never while a VPN is on). Downloads that need a
+        // tool being installed wait for it.
+        try
+        {
+            if (settings.CheckForToolUpdates) await Task.Run(() => dependencies.RefreshAsync(checkForUpdates: true));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Checking for tool updates failed");
+        }
+
+        try
+        {
+            await GetService<IUiDispatcher>().RunAsync(() => GetService<IToolSetupService>().RunAsync());
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Tool setup failed");
         }
     }
 
@@ -246,24 +344,57 @@ public partial class App : Application
         var windows = GetService<IWindowService>();
         var notifications = GetService<IInAppNotificationService>();
         var dispatcher = GetService<IUiDispatcher>();
+        _finishedTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _finishedTimer.Interval = TimeSpan.FromSeconds(3);
+        _finishedTimer.IsRepeating = false;
+        _finishedTimer.Tick += (_, _) => AnnounceFinished(toast, windows, notifications);
         queue.DownloadFinished += (_, item) => dispatcher.Post(() =>
         {
-            var title = item.Title ?? item.Url;
-            var foreground = windows.IsForeground;
             switch (item.Status)
             {
                 case DownloadStatus.Completed:
-                    if (!foreground) toast.Show("Download complete", title);
+                    CompletedBatch.Add(item);
                     break;
                 case DownloadStatus.Failed:
                     // Network-looking YouTube failures get a "Start zapret" suggestion instead of a plain error.
-                    if (GetService<IZapretAdvisor>().MaybeSuggest(item.ErrorMessage, item.Url)) break;
-                    if (!foreground) toast.Show("Download failed", $"{title}: {item.ErrorMessage}");
-                    else notifications.ShowError("Download failed", $"{title}: {item.ErrorMessage}");
+                    if (GetService<IZapretAdvisor>().MaybeSuggest(item.ErrorMessage, item.Url)) return;
+                    FailedBatch.Add(item);
                     break;
+                default:
+                    return;
             }
+
+            // Collect for 3 s after the first one, then announce them together.
+            if (_finishedTimer is { IsRunning: false } timer) timer.Start();
         });
     }
+
+    private static void AnnounceFinished(IToastService toast, IWindowService windows, IInAppNotificationService notifications)
+    {
+        var completed = CompletedBatch.ToList();
+        var failed = FailedBatch.ToList();
+        CompletedBatch.Clear();
+        FailedBatch.Clear();
+        var foreground = windows.IsForeground;
+        static string TitleOf(DownloadItem i) => i.Title ?? i.Url;
+
+        if (completed.Count > 0 && !foreground)
+        {
+            if (completed.Count == 1) toast.Show("Download complete", TitleOf(completed[0]));
+            else toast.Show($"{completed.Count} downloads complete", Summarize(completed.Select(TitleOf).ToList()));
+        }
+
+        if (failed.Count == 0) return;
+        var title = failed.Count == 1 ? "Download failed" : $"{failed.Count} downloads failed";
+        var message = failed.Count == 1
+            ? $"{TitleOf(failed[0])}: {failed[0].ErrorMessage}"
+            : $"{Summarize(failed.Select(TitleOf).ToList())}. Open Downloads to see why and retry.";
+        if (!foreground) toast.Show(title, message);
+        else notifications.ShowError(title, message);
+    }
+
+    private static string Summarize(List<string> titles) =>
+        titles.Count <= 3 ? string.Join(", ", titles) : $"{string.Join(", ", titles.Take(3))} and {titles.Count - 3} more";
 
     /// <summary>Stops downloads (keeping partial data for resume), flushes state and logs.</summary>
     public static async Task ShutdownAsync()

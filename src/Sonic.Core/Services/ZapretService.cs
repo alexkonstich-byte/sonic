@@ -252,7 +252,8 @@ public sealed partial class ZapretService(ISettingsService settings, IHttpClient
 
     public async Task StartAsync(string strategy, CancellationToken cancellationToken = default)
     {
-        var status = GetStatus();
+        // Folder scans and the process list are slow enough to stall the UI thread.
+        var status = await Task.Run(() => GetStatus(), cancellationToken).ConfigureAwait(false);
         if (status.Folder is null) throw new InvalidOperationException("zapret wasn't found. Choose its folder in Settings › Integrations › zapret.");
         if (status.Running) return;
         var bat = Path.Combine(status.Folder, strategy);
@@ -260,7 +261,8 @@ public sealed partial class ZapretService(ISettingsService settings, IHttpClient
             throw new InvalidOperationException($"The strategy \"{strategy}\" doesn't exist in {status.Folder}.");
 
         // The strategy script starts winws.exe minimized; it needs administrator rights for the WinDivert driver.
-        RunElevated("cmd.exe", $"/c \"\"{bat}\"\"", status.Folder);
+        // Process.Start with "runas" blocks until the UAC prompt is answered: keep it off the UI thread.
+        await Task.Run(() => RunElevated("cmd.exe", $"/c \"\"{bat}\"\"", status.Folder), cancellationToken).ConfigureAwait(false);
         logger.LogInformation("Started zapret strategy {Strategy}", strategy);
         await WaitForAsync(running: true, cancellationToken).ConfigureAwait(false);
         await settings.UpdateAsync(s => s.ZapretStrategy = strategy).ConfigureAwait(false);
@@ -268,9 +270,9 @@ public sealed partial class ZapretService(ISettingsService settings, IHttpClient
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
-        if (!IsRunning()) return;
-        // winws.exe runs elevated, so stopping it needs elevation too.
-        RunElevated("taskkill.exe", "/F /IM winws.exe", Environment.SystemDirectory);
+        if (!await Task.Run(() => IsRunning(), cancellationToken).ConfigureAwait(false)) return;
+        // winws.exe runs elevated, so stopping it needs elevation too (and the UAC prompt blocks the calling thread).
+        await Task.Run(() => RunElevated("taskkill.exe", "/F /IM winws.exe", Environment.SystemDirectory), cancellationToken).ConfigureAwait(false);
         logger.LogInformation("Stopped zapret");
         await WaitForAsync(running: false, cancellationToken).ConfigureAwait(false);
     }

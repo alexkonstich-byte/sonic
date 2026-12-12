@@ -39,6 +39,7 @@
             </Grid.ColumnDefinitions>
             <StackPanel Spacing="4">
                 <controls:SaveToPicker
+                    IsEnabled="{x:Bind ViewModel.CanChangeFolder, Mode=OneWay}"
                     DefaultFolder="{x:Bind ViewModel.DefaultFolder, Mode=OneWay}"
                     Folder="{x:Bind ViewModel.SaveToFolder, Mode=TwoWay}"
                     RecentFolders="{x:Bind ViewModel.RecentFolders, Mode=OneWay}" />

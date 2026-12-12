@@ -16,6 +16,10 @@ public sealed record SpotifyDownloadResult(
 {
     /// <summary>Songs whose YouTube search failed (network, YouTube blocked); downloading again retries them.</summary>
     public IReadOnlyList<PlaylistEntry> Failed { get; init; } = [];
+    /// <summary>Playlist items Spotify can't give as songs (local files, podcast episodes, removed tracks).</summary>
+    public int Unavailable { get; init; }
+    /// <summary>Songs the playlist has that Spotify didn't return.</summary>
+    public int Missing { get; init; }
 }
 
 public interface ISpotifyDownloadService
@@ -72,6 +76,6 @@ public sealed class SpotifyDownloadService(
         logger.LogInformation("Spotify download \"{Name}\": {Total} songs; {Lib} already downloaded, {Linked} linked, {AlreadyQueued} already queued, {Queued} queued, {NotFound} not found",
             collection.Name, collection.Tracks.Count, plan.AlreadyDownloaded.Count, linked, plan.AlreadyQueued.Count, queued, notFound.Count);
 
-        return new SpotifyDownloadResult(playlist, collection.Tracks.Count, plan.AlreadyDownloaded.Count, linked, plan.AlreadyQueued.Count, queued, notFound) { Failed = failed };
+        return new SpotifyDownloadResult(playlist, collection.Tracks.Count, plan.AlreadyDownloaded.Count, linked, plan.AlreadyQueued.Count, queued, notFound) { Failed = failed, Unavailable = collection.SkippedItems, Missing = collection.MissingItems };
     }
 }

@@ -111,7 +111,8 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     {
         var track = new Track
         {
-            Id = -Math.Abs(info.Url.GetHashCode()),
+            // Always negative (local tracks have positive ids); Math.Abs(int.MinValue) would throw.
+            Id = -(info.Url.GetHashCode() & 0x7FFFFFFF) - 1,
             FilePath = info.Url,
             SourceUrl = info.Url,
             Title = info.Track ?? info.Title,
@@ -145,11 +146,30 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
 
     partial void OnIsMutedChanged(bool value) => _player.IsMuted = value;
 
-    /// <summary>Called by the seek slider (two-way bound). Ignores updates that come from the timer.</summary>
-    partial void OnPositionChanged(double value)
+    /// <summary>
+    /// True while the user drags the seek slider: the position timer then leaves <see cref="Position"/> alone so it
+    /// doesn't fight the thumb, and the seek happens once on release (<see cref="Seek"/>).
+    /// </summary>
+    public bool IsSeeking { get; set; }
+
+    /// <summary>True while the timer writes Position/Duration (the slider then must not seek).</summary>
+    public bool IsUpdatingPosition => _updatingPosition;
+
+    /// <summary>Jumps to <paramref name="seconds"/> in the current song.</summary>
+    public void Seek(double seconds)
     {
-        if (_updatingPosition || Current is null) return;
-        _player.PlaybackSession.Position = TimeSpan.FromSeconds(value);
+        if (Current is null) return;
+        var target = Math.Clamp(seconds, 0, Duration);
+        _player.PlaybackSession.Position = TimeSpan.FromSeconds(target);
+        _updatingPosition = true;
+        try
+        {
+            Position = target;
+        }
+        finally
+        {
+            _updatingPosition = false;
+        }
     }
 
     /// <summary>Replaces the queue and starts playing at <paramref name="startIndex"/>.</summary>
@@ -207,6 +227,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
             else if (track.ArtworkPath is { } art && File.Exists(art))
                 props.Thumbnail = RandomAccessStreamReference.CreateFromFile(await StorageFile.GetFileFromPathAsync(art));
             item.ApplyDisplayProperties(props);
+            if (version != _loadVersion) return;
             _player.Source = item;
             if (autoPlay) _player.Play();
         }
@@ -231,7 +252,7 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
 
     private void UpdatePosition()
     {
-        if (Current is null) return;
+        if (Current is null || IsSeeking) return;
         var session = _player.PlaybackSession;
         _updatingPosition = true;
         try
@@ -336,6 +357,8 @@ public sealed partial class PlayerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Close()
     {
+        // Invalidates a load still in flight (e.g. a preview resolving its stream URL) so it doesn't start playing.
+        _loadVersion++;
         _player.Pause();
         _player.Source = null;
         Queue.Clear();

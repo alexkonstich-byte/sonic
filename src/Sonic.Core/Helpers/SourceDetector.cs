@@ -2,7 +2,7 @@ using Sonic.Core.Models;
 
 namespace Sonic.Core.Helpers;
 
-public static class SourceDetector
+public static partial class SourceDetector
 {
     /// <summary>Platforms whose content is DRM-protected streaming; Sonic only reads their metadata.</summary>
     private static readonly string[] ProtectedStreamingHosts =
@@ -42,7 +42,7 @@ public static class SourceDetector
             "rutube.ru" => SourcePlatform.Rutube,
             "soundcloud.com" or "on.soundcloud.com" => SourcePlatform.SoundCloud,
             "vimeo.com" or "player.vimeo.com" => SourcePlatform.Vimeo,
-            "open.spotify.com" or "spotify.com" or "spotify.link" => SourcePlatform.Spotify,
+            "open.spotify.com" or "play.spotify.com" or "spotify.com" or "spotify.link" or "spotify.app.link" => SourcePlatform.Spotify,
             _ when host.EndsWith(".bandcamp.com", StringComparison.Ordinal) || host == "bandcamp.com" => SourcePlatform.Bandcamp,
             _ when host.EndsWith(".youtube.com", StringComparison.Ordinal) => SourcePlatform.YouTube,
             _ => SourcePlatform.Other,
@@ -77,8 +77,14 @@ public static class SourceDetector
             }
         }
 
-        // Other sites: scheme-less, without query/fragment and trailing slash.
-        return (host + uri.AbsolutePath).TrimEnd('/').ToLowerInvariant();
+        // VK: the same video lives at vk.com/video-1_2, vkvideo.ru/video-1_2 and vk.com/video?z=video-1_2.
+        if (VkVideoId().Match(uri.AbsolutePath + "?" + Uri.UnescapeDataString(uri.Query)) is { Success: true } vk)
+            return "vk:" + vk.Value;
+
+        // Other sites: scheme-less, without fragment and trailing slash. The query is dropped unless it names the
+        // item ("list=" playlists), since it usually only carries tracking.
+        var key = (host + uri.AbsolutePath).TrimEnd('/').ToLowerInvariant();
+        return Query("list") is { Length: > 0 } list ? key + "?list=" + list : key;
     }
 
     public static bool IsProtectedStreamingService(string? input)
@@ -117,4 +123,7 @@ public static class SourceDetector
         if (e.StartsWith("vimeo", StringComparison.Ordinal)) return SourcePlatform.Vimeo;
         return fromUrl == SourcePlatform.Unknown ? SourcePlatform.Other : fromUrl;
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?:video|clip)-?\d+_\d+")]
+    private static partial System.Text.RegularExpressions.Regex VkVideoId();
 }

@@ -27,6 +27,10 @@ public sealed partial class GameModeService : ObservableObject, IDisposable
     private readonly ILogger<GameModeService> _logger;
     private readonly Timer _timer;
     private int _overriddenAppId;
+    private int _polling;
+    private bool _started;
+    private bool _timerRunning;
+    private (string? Name, bool Overridden, bool Holding)? _posted;
 
     public GameModeService(IDownloadQueueService queue, ISettingsService settings, IUiDispatcher dispatcher, ILogger<GameModeService> logger)
     {
@@ -35,7 +39,11 @@ public sealed partial class GameModeService : ObservableObject, IDisposable
         _dispatcher = dispatcher;
         _logger = logger;
         _timer = new Timer(_ => Poll(), null, Timeout.Infinite, Timeout.Infinite);
-        settings.Changed += (_, _) => Poll();
+        settings.Changed += (_, _) =>
+        {
+            SyncTimer();
+            _ = Task.Run(Poll); // releases the hold / clears the banner right away when turned off
+        };
     }
 
     [ObservableProperty]
@@ -51,7 +59,28 @@ public sealed partial class GameModeService : ObservableObject, IDisposable
 
     public string BannerText => $"Downloads are paused while you play {GameName}. They continue automatically when you quit the game.";
 
-    public void Start() => _timer.Change(TimeSpan.FromSeconds(2), PollInterval);
+    public void Start()
+    {
+        _started = true;
+        SyncTimer();
+    }
+
+    /// <summary>Polls Steam only while "Pause while gaming" is on.</summary>
+    private void SyncTimer()
+    {
+        if (!_started) return;
+        var on = _settings.Current.PauseWhileGaming;
+        if (on == _timerRunning) return;
+        _timerRunning = on;
+        try
+        {
+            if (on) _timer.Change(TimeSpan.FromSeconds(2), PollInterval);
+            else _timer.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
 
     /// <summary>"Not a game": never pause for this Steam app again (e.g. a tool or wallpaper app).</summary>
     public async Task IgnoreCurrentAppAsync()
@@ -77,9 +106,11 @@ public sealed partial class GameModeService : ObservableObject, IDisposable
 
     private void Poll()
     {
+        // A slow poll (process list) must not overlap with the next timer tick or a settings change.
+        if (Interlocked.Exchange(ref _polling, 1) == 1) return;
         try
         {
-            var appId = ReadRunningAppId();
+            var appId = _settings.Current.PauseWhileGaming ? ReadRunningAppId() : 0;
             if (_settings.Current.GameModeIgnoredApps.Contains(appId)) appId = 0;
             var name = appId > 0 ? ReadGameName(appId) : null;
             if (appId == 0) _overriddenAppId = 0;
@@ -89,6 +120,10 @@ public sealed partial class GameModeService : ObservableObject, IDisposable
             if (shouldHold && _queue.HoldReason is null) _ = _queue.HoldAsync($"Playing {name}");
             else if (!shouldHold && _queue.HoldReason is not null) _queue.ReleaseHold();
 
+            // Only bother the UI thread when something changed.
+            var state = (name, overridden, shouldHold);
+            if (_posted == state) return;
+            _posted = state;
             _dispatcher.Post(() =>
             {
                 GameName = name;
@@ -99,6 +134,10 @@ public sealed partial class GameModeService : ObservableObject, IDisposable
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Game detection failed");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _polling, 0);
         }
     }
 

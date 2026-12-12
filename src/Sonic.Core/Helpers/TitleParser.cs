@@ -9,12 +9,17 @@ public static partial class TitleParser
 {
     // Bracketed noise commonly appended to music video titles.
     [GeneratedRegex(
-        @"\s*[\(\[\{](?:[^\)\]\}]*?\b(?:official|lyrics?|lyric video|audio|video|visuali[sz]er|music video|mv|hd|hq|4k|1080p|720p|explicit|clean|remaster(?:ed)?(?: \d{4})?)\b[^\)\]\}]*)[\)\]\}]",
+        // A bracket goes only when it holds no remix/edit/mix/version credit: "(Clean Bandit Remix)" stays.
+        @"\s*[\(\[\{](?![^\)\]\}]*\b(?:remix|edit|mix|version|cover|acoustic|live|slowed|sped)\b)(?:[^\)\]\}]*?(?:\b(?:official|lyrics?|lyric video|audio|video|visuali[sz]er|music video|mv|hd|hq|4k|1080p|720p|explicit|clean|remaster(?:ed)?(?: \d{4})?)\b|официальн\w*|клип\w*|премьера\w*|текст\w*|караоке|аудио|видео|лирик\w*)[^\)\]\}]*)[\)\]\}]",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NoiseBrackets();
 
+    /// <summary>" | Channel promo" after an "Artist - Title" title. Not used when the pipe is the only separator.</summary>
     [GeneratedRegex(@"\s*\|\s*.*$", RegexOptions.CultureInvariant)]
     private static partial Regex PipeSuffix();
+
+    [GeneratedRegex(@"(?<=\S)VEVO$", RegexOptions.CultureInvariant)]
+    private static partial Regex VevoSuffix();
 
     [GeneratedRegex(@"\s+-\s+Topic$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex TopicSuffix();
@@ -38,15 +43,18 @@ public static partial class TitleParser
     {
         if (string.IsNullOrWhiteSpace(title)) return string.Empty;
         var result = NoiseBrackets().Replace(title, string.Empty);
-        result = PipeSuffix().Replace(result, string.Empty);
+        // "Кино | Группа крови" keeps both halves; "Artist - Song | Label" loses the label.
+        var pipe = result.IndexOf('|');
+        if (pipe > 0 && Separators.Any(s => result.IndexOf(s, StringComparison.Ordinal) is >= 0 and var i && i < pipe))
+            result = PipeSuffix().Replace(result, string.Empty);
         result = MultiSpace().Replace(result, " ").Trim();
-        result = result.Trim('-', '–', '—', ' ', '"');
+        result = result.Trim('-', '–', '—', ' ', '"', '«', '»', '“', '”');
         return result.Length == 0 ? title.Trim() : result;
     }
 
     /// <summary>Removes the " - Topic" suffix YouTube adds to auto-generated artist channels.</summary>
     public static string? CleanUploader(string? uploader) =>
-        string.IsNullOrWhiteSpace(uploader) ? uploader : TopicSuffix().Replace(uploader.Trim(), string.Empty);
+        string.IsNullOrWhiteSpace(uploader) ? uploader : VevoSuffix().Replace(TopicSuffix().Replace(uploader.Trim(), string.Empty), string.Empty);
 
     /// <summary>Splits "Artist - Title" style video titles. Returns false when no separator is present.</summary>
     public static bool TrySplitArtistTitle(string? rawTitle, out string artist, out string title)
@@ -55,12 +63,11 @@ public static partial class TitleParser
         title = string.Empty;
         if (string.IsNullOrWhiteSpace(rawTitle)) return false;
         var cleaned = Clean(rawTitle);
-        foreach (var sep in Separators)
+        // The first separator in the title wins: "A – B - C" is artist "A", title "B - C".
+        foreach (var (sep, idx) in Separators.Select(s => (s, cleaned.IndexOf(s, StringComparison.Ordinal))).Where(x => x.Item2 > 0).OrderBy(x => x.Item2))
         {
-            var idx = cleaned.IndexOf(sep, StringComparison.Ordinal);
-            if (idx <= 0) continue;
-            var a = cleaned[..idx].Trim().Trim('"');
-            var t = cleaned[(idx + sep.Length)..].Trim().Trim('"');
+            var a = cleaned[..idx].Trim().Trim('"', '«', '»', '“', '”');
+            var t = cleaned[(idx + sep.Length)..].Trim().Trim('"', '«', '»', '“', '”');
             if (a.Length == 0 || t.Length == 0) continue;
             // "Movie Name - Official Trailer" style titles describe the video rather than naming an artist.
             if (DescriptiveSuffix().IsMatch(t)) return false;

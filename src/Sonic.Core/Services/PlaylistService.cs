@@ -114,7 +114,7 @@ public sealed class PlaylistService(
             playlistId = existing.Id;
             await playlists.UpdateAsync(playlistId, p =>
             {
-                p.Name = collection.Name;
+                // The name stays as it is: the user may have renamed the playlist in Sonic.
                 p.Description = collection.Description;
                 p.Owner = collection.Owner;
                 p.ArtworkUrl = collection.ImageUrl;
@@ -144,7 +144,8 @@ public sealed class PlaylistService(
         var unmatched = playlist.Entries.Where(e => e.TrackId is null).ToList();
         if (unmatched.Count == 0) return 0;
 
-        var downloaded = await tracks.GetAllAsync(cancellationToken).ConfigureAwait(false);
+        // Only files that still exist: a deleted download must not count as this song.
+        var downloaded = (await tracks.GetAllAsync(cancellationToken).ConfigureAwait(false)).Where(t => File.Exists(t.FilePath)).ToList();
         var byKey = downloaded.GroupBy(t => t.NormalizedKey).ToDictionary(g => g.Key, g => g.ToList());
         var matched = 0;
         foreach (var entry in unmatched)
@@ -176,12 +177,15 @@ public sealed class PlaylistService(
         var sb = new StringBuilder();
         sb.AppendLine("#EXTM3U");
         sb.AppendLine($"#PLAYLIST:{playlist.Name}");
-        foreach (var e in playlist.Entries)
+        var baseDir = Path.GetDirectoryName(Path.GetFullPath(destinationPath))!;
+        foreach (var e in playlist.Entries.OrderBy(e => e.Position))
         {
             if (e.Track is null || !File.Exists(e.Track.FilePath)) continue;
             var artist = e.Track.Artist ?? e.Artist ?? string.Empty;
             sb.AppendLine($"#EXTINF:{(int)Math.Round(e.Track.DurationSeconds)},{artist} - {e.Track.Title}");
-            sb.AppendLine(e.Track.FilePath);
+            // Paths next to the playlist file are written relative, so the folder can be copied to a phone or a stick.
+            var relative = Path.GetRelativePath(baseDir, e.Track.FilePath);
+            sb.AppendLine(relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative) ? e.Track.FilePath : relative);
         }
 
         await File.WriteAllTextAsync(destinationPath, sb.ToString(), new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
@@ -195,5 +199,18 @@ public sealed class PlaylistService(
         return trimmed;
     }
 
-    private void Raise() => PlaylistsChanged?.Invoke(this, EventArgs.Empty);
+    private Timer? _raiseTimer;
+
+    /// <summary>
+    /// Change notifications are coalesced (one per second at most): a 700-song download links a song every few
+    /// seconds and every page listening would otherwise reload the whole playlist each time.
+    /// </summary>
+    private void Raise()
+    {
+        lock (this)
+        {
+            _raiseTimer ??= new Timer(_ => PlaylistsChanged?.Invoke(this, EventArgs.Empty));
+            _raiseTimer.Change(TimeSpan.FromMilliseconds(400), Timeout.InfiniteTimeSpan);
+        }
+    }
 }

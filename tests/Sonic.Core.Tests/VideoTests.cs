@@ -26,7 +26,7 @@ public class VideoOptionTests
     public void Mp4_arguments_merge_remux_and_embed()
     {
         var args = DownloadPipeline.BuildVideoArguments(new VideoOptions { Container = VideoContainer.Mp4 });
-        Assert.Equal(["--merge-output-format", "mp4", "--remux-video", "mp4", "--embed-metadata", "--embed-chapters", "--embed-thumbnail"], args);
+        Assert.Equal(["--no-embed-info-json", "--merge-output-format", "mp4", "--remux-video", "mp4", "--embed-metadata", "--embed-chapters", "--embed-thumbnail"], args);
     }
 
     [Fact]
@@ -53,7 +53,7 @@ public class VideoOptionTests
             Container = VideoContainer.Mp4, SubtitleMode = SubtitleMode.Separate, SubtitleFormat = SubtitleFormat.Ass,
             SubtitleLanguages = "en-orig", IncludeAutoSubtitles = true, EmbedThumbnail = false, EmbedChapters = false, EmbedMetadata = false,
         });
-        Assert.Equal(["--merge-output-format", "mp4", "--remux-video", "mp4", "--write-subs", "--write-auto-subs", "--sub-langs", "en-orig",
+        Assert.Equal(["--no-embed-info-json", "--merge-output-format", "mp4", "--remux-video", "mp4", "--write-subs", "--write-auto-subs", "--sub-langs", "en-orig",
             "--sub-format", "ass/best", "--convert-subs", "ass"], args);
     }
 

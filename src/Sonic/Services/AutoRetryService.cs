@@ -19,6 +19,7 @@ public sealed class AutoRetryService(
     ILogger<AutoRetryService> logger)
 {
     private bool _zapretWasRunning;
+    private int _retrying;
 
     public void Start()
     {
@@ -26,7 +27,8 @@ public sealed class AutoRetryService(
         {
             if (e.IsAvailable) _ = RetryAsync("Connection restored", _ => true, TimeSpan.FromSeconds(5));
         };
-        _zapretWasRunning = zapret.GetStatus().Running;
+        // GetStatus scans folders and the process list: not on the UI thread.
+        _ = Task.Run(() => _zapretWasRunning = zapret.GetStatus().Running);
         zapret.StatusChanged += (_, _) =>
         {
             var running = zapret.GetStatus().Running;
@@ -39,13 +41,26 @@ public sealed class AutoRetryService(
     private async Task RetryAsync(string reason, Func<DownloadItem, bool> scope, TimeSpan delay)
     {
         if (!settings.Current.AutoRetryOnReconnect) return;
-        await Task.Delay(delay); // let the connection settle
-        var cutoff = DateTime.UtcNow.AddHours(-6);
-        var count = await queue.RetryFailedAsync(i =>
-            (i.CompletedAt ?? i.CreatedAt) > cutoff && zapret.LooksLikeBlocking(i.ErrorMessage) && scope(i));
-        if (count == 0) return;
-        logger.LogInformation("{Reason}: retrying {Count} failed downloads", reason, count);
-        notifications.ShowInfo(reason, $"Retrying {Format(count)}.");
+        // Network events often come in bursts: one retry pass at a time, or the same items get retried twice.
+        if (Interlocked.Exchange(ref _retrying, 1) == 1) return;
+        try
+        {
+            await Task.Delay(delay); // let the connection settle
+            var cutoff = DateTime.UtcNow.AddHours(-6);
+            var count = await queue.RetryFailedAsync(i =>
+                (i.CompletedAt ?? i.CreatedAt) > cutoff && zapret.LooksLikeBlocking(i.ErrorMessage) && scope(i));
+            if (count == 0) return;
+            logger.LogInformation("{Reason}: retrying {Count} failed downloads", reason, count);
+            notifications.ShowInfo(reason, $"Retrying {Format(count)}.");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Automatic retry failed");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _retrying, 0);
+        }
     }
 
     private static string Format(int n) => n == 1 ? "1 failed download" : $"{n} failed downloads";

@@ -43,14 +43,27 @@ public sealed partial class DiscordPresenceService : ObservableObject, IAsyncDis
     public void Start()
     {
         _player.PropertyChanged += OnPlayerChanged;
-        _settings.Changed += (_, _) => _dispatcher.Post(Queue);
-        // Re-sync now and then: catches seeks, and connects once Discord is started.
+        _settings.Changed += (_, _) => _dispatcher.Post(() =>
+        {
+            SyncTimer();
+            Queue();
+        });
+        // Re-sync now and then: catches seeks, and connects once Discord is started. Only while the feature is on.
         _timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _timer.Interval = TimeSpan.FromSeconds(15);
         _timer.Tick += (_, _) => Queue();
-        _timer.Start();
+        SyncTimer();
         _ = Task.Run(() => RunAsync(_cts.Token));
         Queue();
+    }
+
+    private void SyncTimer()
+    {
+        if (_timer is null) return;
+        var settings = _settings.Current;
+        var on = settings.DiscordPresence && !string.IsNullOrWhiteSpace(settings.DiscordClientId);
+        if (on && !_timer.IsRunning) _timer.Start();
+        else if (!on && _timer.IsRunning) _timer.Stop();
     }
 
     private void OnPlayerChanged(object? sender, PropertyChangedEventArgs e)

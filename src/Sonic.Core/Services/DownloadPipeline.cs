@@ -18,7 +18,31 @@ public sealed class DownloadPipeline(
     ICoverArtService coverArt,
     ILogger<DownloadPipeline> logger) : IDownloadPipeline
 {
+    /// <summary>Downloads running side by side must not write the same .m3u8 at once.</summary>
+    private static readonly SemaphoreSlim PlaylistFileGate = new(1, 1);
+
     private string GetWorkDirectory(Guid id) => Path.Combine(paths.TempDirectory, id.ToString("N"));
+
+    public void DeleteOrphanWorkingData(IReadOnlyCollection<Guid> keep)
+    {
+        if (!Directory.Exists(paths.TempDirectory)) return;
+        var keepNames = keep.Select(k => k.ToString("N")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var dir in Directory.EnumerateDirectories(paths.TempDirectory))
+        {
+            var name = Path.GetFileName(dir);
+            // Only Sonic's own download folders (32 hex digits), and only ones untouched for an hour.
+            if (name.Length != 32 || !Guid.TryParseExact(name, "N", out _) || keepNames.Contains(name)) continue;
+            try
+            {
+                if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(dir) < TimeSpan.FromHours(1)) continue;
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logger.LogDebug(ex, "Could not delete old working folder {Dir}", dir);
+            }
+        }
+    }
 
     public void DeleteWorkingData(Guid id)
     {
@@ -48,8 +72,11 @@ public sealed class DownloadPipeline(
         }
 
         // Skip early when we already know the artist/title and that song was downloaded before.
-        if (s.DuplicateHandling == DuplicateHandling.Skip && await TrySkipDuplicateAsync(item, item.Hints?.Artist ?? item.Artist, item.Hints?.Title, cancellationToken).ConfigureAwait(false))
+        if (s.DuplicateHandling == DuplicateHandling.Skip && await TrySkipDuplicateAsync(item, item.Hints?.Artist ?? TitleParser.CleanUploader(item.Artist), item.Hints?.Title, cancellationToken).ConfigureAwait(false))
+        {
+            DeleteWorkingData(item.Id);
             return;
+        }
 
         // 1. Download
         SetStage(item, DownloadStatus.Downloading, "Downloading", onProgress);
@@ -113,13 +140,23 @@ public sealed class DownloadPipeline(
         SetStage(item, DownloadStatus.Tagging, "Writing tags", onProgress);
         if (s.EmbedArtwork) await AttachArtworkAsync(item, result.ThumbnailPath, tags, work, s.CropArtworkToSquare, s.FindAlbumArt, cancellationToken).ConfigureAwait(false);
         tags.Comment = item.Url;
-        await Task.Run(() =>
+        try
         {
-            // Tags copied from the source by FFmpeg are kept; known values replace them.
-            var existing = metadata.Read(converted, includeArtwork: false);
-            if (!string.IsNullOrWhiteSpace(existing.Comment)) tags.Comment = null;
-            metadata.Write(converted, tags, overwriteAll: false);
-        }, cancellationToken).ConfigureAwait(false);
+            await Task.Run(() =>
+            {
+                // With catalog details (Spotify) the source video's own tags (upload date, description…) are replaced
+                // entirely; otherwise tags copied from the source by FFmpeg are kept and known values replace them.
+                var fromCatalog = item.Hints is { Title: not null, Artist: not null };
+                var existing = metadata.Read(converted, includeArtwork: false);
+                if (!fromCatalog && !string.IsNullOrWhiteSpace(existing.Comment)) tags.Comment = null;
+                metadata.Write(converted, tags, overwriteAll: fromCatalog);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is TagLib.CorruptFileException or TagLib.UnsupportedFormatException or IOException && !cancellationToken.IsCancellationRequested)
+        {
+            // The audio is fine; a file TagLib can't tag is still worth keeping.
+            logger.LogWarning(ex, "Couldn't write tags for {Url}", item.Url);
+        }
 
         // 4. Move into the download folder without overwriting anything.
         cancellationToken.ThrowIfCancellationRequested();
@@ -134,7 +171,27 @@ public sealed class DownloadPipeline(
         {
             var track = await trackStore.ImportFileAsync(destination, item.Url, CancellationToken.None).ConfigureAwait(false);
             if (track is not null && item.PlaylistEntryId is { } entryId)
+            {
                 await playlists.LinkEntryAsync(entryId, track.Id, CancellationToken.None).ConfigureAwait(false);
+                // An .m3u8 next to the songs lists them in playlist order for any player, whatever the file names.
+                if (item.Hints is { PlaylistId: { } playlistId, PlaylistName: { Length: > 0 } playlistName })
+                {
+                    var m3u = Path.Combine(item.OutputDirectory, FileNameHelper.SanitizeSegment(playlistName) + ".m3u8");
+                    await PlaylistFileGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                    try
+                    {
+                        await playlists.ExportM3uAsync(playlistId, m3u, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                    {
+                        logger.LogWarning(ex, "Couldn't update the playlist file {Path}", m3u);
+                    }
+                    finally
+                    {
+                        PlaylistFileGate.Release();
+                    }
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -253,7 +310,8 @@ public sealed class DownloadPipeline(
             VideoContainer.Webm => "webm",
             _ => "mp4",
         };
-        var args = new List<string> { "--merge-output-format", container == "webm" ? "webm/mkv" : container };
+        // --no-embed-info-json: MKV would otherwise carry the info.json (with request headers) as an attachment.
+        var args = new List<string> { "--no-embed-info-json", "--merge-output-format", container == "webm" ? "webm/mkv" : container };
         if (container != "webm") args.AddRange(["--remux-video", container]);
         if (v.EmbedMetadata) args.Add("--embed-metadata");
         if (v.EmbedChapters) args.Add("--embed-chapters");
@@ -363,8 +421,11 @@ public sealed class DownloadPipeline(
             Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
             Artist = string.IsNullOrWhiteSpace(artist) ? null : TitleParser.CleanUploader(artist)?.Trim(),
             Album = hints?.Album ?? info?.Album,
-            AlbumArtist = hints?.AlbumArtist,
+            AlbumArtist = hints?.AlbumArtist ?? info?.AlbumArtist,
             TrackNumber = hints?.TrackNumber ?? info?.TrackNumber,
+            DiscNumber = hints?.DiscNumber ?? info?.DiscNumber,
+            Grouping = hints?.PlaylistName,
+            PlaylistPosition = hints?.PlaylistPosition,
             Year = hints?.Year ?? info?.ReleaseYear,
             Genre = hints?.Genre ?? info?.Genre,
         };
@@ -376,12 +437,9 @@ public sealed class DownloadPipeline(
         {
             string? source = null;
             var isAlbumArt = false;
-            if (item.Hints?.ArtworkUrl is { } artUrl)
+            if (item.Hints?.ArtworkUrl is { } artUrl && await DownloadHintArtworkAsync(artUrl, work, ct).ConfigureAwait(false) is { } hinted)
             {
-                source = Path.Combine(work, "hint-artwork.img");
-                var http = httpFactory.CreateClient(DependencyService.HttpClientName);
-                var bytes = await http.GetByteArrayAsync(artUrl, ct).ConfigureAwait(false);
-                await File.WriteAllBytesAsync(source, bytes, ct).ConfigureAwait(false);
+                source = hinted;
                 isAlbumArt = true;
             }
             else if (findAlbumArt && await FindAlbumArtAsync(item, tags, work, ct).ConfigureAwait(false) is { } found)
@@ -395,15 +453,41 @@ public sealed class DownloadPipeline(
             }
 
             if (source is null) return;
-            var cover = await ffmpeg.PrepareArtworkAsync(source, Path.Combine(work, "cover.jpg"), crop && !isAlbumArt, ct).ConfigureAwait(false);
+            var cover = await ffmpeg.PrepareArtworkAsync(source, Path.Combine(work, "cover-final.jpg"), crop && !isAlbumArt, ct).ConfigureAwait(false);
             tags.Artwork = await File.ReadAllBytesAsync(cover, ct).ConfigureAwait(false);
             tags.ArtworkMimeType = "image/jpeg";
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            // Missing artwork should not fail the whole download.
+            // Missing artwork should not fail the whole download (HttpClient timeouts also land here).
             logger.LogWarning(ex, "Could not prepare artwork for {Url}", item.Url);
         }
+    }
+
+    /// <summary>The catalog cover (Spotify): three tries with a short timeout each; null lets other sources take over.</summary>
+    private async Task<string?> DownloadHintArtworkAsync(string url, string work, CancellationToken ct)
+    {
+        var http = httpFactory.CreateClient(DependencyService.HttpClientName);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                var bytes = await http.GetByteArrayAsync(url, timeout.Token).ConfigureAwait(false);
+                if (bytes.Length == 0) continue;
+                var path = Path.Combine(work, "hint-artwork.img");
+                await File.WriteAllBytesAsync(path, bytes, ct).ConfigureAwait(false);
+                return path;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger.LogInformation(ex, "Cover download failed ({Attempt}/3): {Url}", attempt + 1, url);
+                await Task.Delay(TimeSpan.FromSeconds(2 * (attempt + 1)), ct).ConfigureAwait(false);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -426,7 +510,7 @@ public sealed class DownloadPipeline(
             logger.LogInformation("Album art for {Title}: {Album} ({Source}, score {Score:0.00})", tags.Title, best.Album, best.Source, best.Score);
             return path;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogDebug(ex, "Album art lookup failed for {Url}", item.Url);
             return null;
@@ -450,7 +534,7 @@ public sealed class DownloadPipeline(
             item.DurationSeconds ??= info.DurationSeconds;
             onProgress(item);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogDebug(ex, "Couldn't read the details of {Url} before downloading", item.Url);
         }

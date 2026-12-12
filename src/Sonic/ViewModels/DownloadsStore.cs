@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Dispatching;
 using Sonic.Core.Abstractions;
 using Sonic.Core.Models;
 using Sonic.Services;
@@ -42,6 +43,52 @@ public sealed partial class DownloadsStore : ObservableObject
     [ObservableProperty] private int _finishedCount;
     [ObservableProperty] private int _failedCount;
 
+    /// <summary>Which counters an item currently contributes to; kept so counts can be maintained incrementally.</summary>
+    private readonly record struct Flags(bool Active, bool Running, bool Finished, bool Failed)
+    {
+        public static Flags Of(DownloadItemViewModel vm) => new(
+            vm.IsActive,
+            vm.IsRunning,
+            vm.Status is DownloadStatus.Completed or DownloadStatus.Skipped or DownloadStatus.Canceled or DownloadStatus.Failed,
+            vm.IsFailed);
+    }
+
+    private readonly Dictionary<Guid, Flags> _flags = [];
+    private int _active, _running, _finished, _failed;
+    private DispatcherQueueTimer? _syncTimer;
+    private bool _syncPending;
+
+    private void Tally(Flags f, int sign)
+    {
+        if (f.Active) _active += sign;
+        if (f.Running) _running += sign;
+        if (f.Finished) _finished += sign;
+        if (f.Failed) _failed += sign;
+    }
+
+    private void Track(DownloadItemViewModel vm)
+    {
+        var now = Flags.Of(vm);
+        if (_flags.TryGetValue(vm.Id, out var before))
+        {
+            if (before == now) return;
+            Tally(before, -1);
+        }
+
+        _flags[vm.Id] = now;
+        Tally(now, +1);
+        ScheduleSync();
+    }
+
+    private void Untrack(Guid id)
+    {
+        if (_flags.Remove(id, out var before))
+        {
+            Tally(before, -1);
+            ScheduleSync();
+        }
+    }
+
     private void Apply(DownloadChangedEventArgs e)
     {
         switch (e.Kind)
@@ -52,11 +99,17 @@ public sealed partial class DownloadsStore : ObservableObject
                 _byId[e.Item.Id] = vm;
                 // Items arrive oldest-first when the queue loads, so inserting at 0 keeps newest on top.
                 Items.Insert(0, vm);
+                Track(vm);
                 break;
 
             case DownloadChangeKind.Updated:
             case DownloadChangeKind.Progress:
-                if (_byId.TryGetValue(e.Item.Id, out var existing)) existing.Refresh();
+                if (_byId.TryGetValue(e.Item.Id, out var existing))
+                {
+                    existing.Refresh();
+                    Track(existing);
+                }
+
                 break;
 
             case DownloadChangeKind.Removed:
@@ -64,33 +117,62 @@ public sealed partial class DownloadsStore : ObservableObject
                 {
                     Items.Remove(removed);
                     ActiveItems.Remove(removed);
+                    Untrack(removed.Id);
                 }
 
                 break;
         }
+    }
 
-        if (e.Kind != DownloadChangeKind.Progress) SyncActive();
+    /// <summary>Bursts of queue events (hundreds when the queue loads or is cleared) are folded into one sync.</summary>
+    private void ScheduleSync()
+    {
+        if (_syncPending) return;
+        _syncPending = true;
+        if (_syncTimer is null)
+        {
+            var queue = DispatcherQueue.GetForCurrentThread();
+            if (queue is null)
+            {
+                SyncActive();
+                return;
+            }
+
+            _syncTimer = queue.CreateTimer();
+            _syncTimer.Interval = TimeSpan.FromMilliseconds(100);
+            _syncTimer.IsRepeating = false;
+            _syncTimer.Tick += (_, _) => SyncActive();
+        }
+
+        _syncTimer.Start();
     }
 
     private void SyncActive()
     {
-        // Keep ActiveItems in the same order as Items.
+        _syncPending = false;
+
+        // Keep ActiveItems in the same order as Items. Items only grows at the top and loses items, so the
+        // relative order never changes: after dropping inactive items, ActiveItems is an ordered subsequence
+        // of `desired` and a single merge pass fills in the rest.
         var desired = Items.Where(i => i.IsActive).ToList();
+        var desiredSet = desired.ToHashSet();
         for (var i = ActiveItems.Count - 1; i >= 0; i--)
         {
-            if (!desired.Contains(ActiveItems[i])) ActiveItems.RemoveAt(i);
+            if (!desiredSet.Contains(ActiveItems[i])) ActiveItems.RemoveAt(i);
         }
 
         for (var i = 0; i < desired.Count; i++)
         {
-            var current = ActiveItems.IndexOf(desired[i]);
-            if (current < 0) ActiveItems.Insert(i, desired[i]);
-            else if (current != i) ActiveItems.Move(current, i);
+            if (i < ActiveItems.Count && ReferenceEquals(ActiveItems[i], desired[i])) continue;
+            ActiveItems.Insert(i, desired[i]);
         }
 
-        ActiveCount = desired.Count;
-        RunningCount = Items.Count(i => i.IsRunning);
-        FinishedCount = Items.Count(i => i.Status is DownloadStatus.Completed or DownloadStatus.Skipped or DownloadStatus.Canceled or DownloadStatus.Failed);
-        FailedCount = Items.Count(i => i.IsFailed);
+        // Safety net: anything left past the end is out of order (should not happen).
+        while (ActiveItems.Count > desired.Count) ActiveItems.RemoveAt(ActiveItems.Count - 1);
+
+        ActiveCount = _active;
+        RunningCount = _running;
+        FinishedCount = _finished;
+        FailedCount = _failed;
     }
 }

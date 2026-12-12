@@ -17,7 +17,7 @@ public sealed class HistoryItemViewModel(DownloadItem item)
     public string Title => Model.Title ?? Model.Url;
     public string Subtitle => string.Join(" · ", new[] { Model.Artist, SourceDetector.GetDisplayName(Model.Source) }.Where(s => !string.IsNullOrWhiteSpace(s)));
     public string? ThumbnailUrl => Model.ThumbnailUrl;
-    public string StatusText => Model.Status == DownloadStatus.Skipped ? "Skipped" : Format.StatusText(Model.Status);
+    public string StatusText => Format.StatusText(Model.Status);
     public string StatusGlyph => Glyphs.ForStatus(Model.Status);
     public bool IsCompleted => Model.Status == DownloadStatus.Completed;
     public bool IsFailed => Model.Status == DownloadStatus.Failed;
@@ -34,7 +34,7 @@ public sealed class HistoryItemViewModel(DownloadItem item)
             if (date == DateTime.Today) return "Today";
             if (date == DateTime.Today.AddDays(-1)) return "Yesterday";
             if (date > DateTime.Today.AddDays(-7)) return "This week";
-            return date.ToString("MMMM yyyy");
+            return Format.MonthYear(date);
         }
     }
 }
@@ -68,14 +68,23 @@ public sealed partial class HistoryViewModel : ObservableObject, INavigationAwar
         _dialogs = dialogs;
         _notifications = notifications;
         _logger = logger;
-        queue.DownloadFinished += (_, _) => dispatcher.Post(() =>
+        _dispatcher = dispatcher;
+        queue.DownloadFinished += (_, _) => dispatcher.Post(RequestReload);
+        // Items removed from the queue or cancelled also change History.
+        queue.Changed += (_, e) =>
         {
-            if (_isVisible) _ = LoadAsync();
-            else _reloadPending = true;
-        });
+            if (e.Kind == DownloadChangeKind.Removed
+                || (e.Kind == DownloadChangeKind.Updated && e.Item.Status == DownloadStatus.Canceled))
+                dispatcher.Post(RequestReload);
+        };
     }
 
-    public IReadOnlyList<string> Filters { get; } = ["All", "Completed", "Failed", "Canceled", "Skipped"];
+    private readonly IUiDispatcher _dispatcher;
+    private bool _reloadScheduled;
+
+    private const string AlreadyDownloadedFilter = "Already downloaded";
+
+    public IReadOnlyList<string> Filters { get; } = ["All", "Completed", "Failed", "Canceled", AlreadyDownloadedFilter];
 
     [ObservableProperty] private ObservableCollection<HistoryGroup> _groups = [];
     [ObservableProperty] private string _searchText = string.Empty;
@@ -83,6 +92,33 @@ public sealed partial class HistoryViewModel : ObservableObject, INavigationAwar
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private bool _isEmpty;
     [ObservableProperty] private string _summary = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ClearCommand))]
+    private bool _hasItems;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RetryAllFailedCommand))]
+    private bool _hasFailed;
+
+    /// <summary>Coalesces bursts of queue events (e.g. "Clear finished" removing hundreds of items) into one reload.</summary>
+    private void RequestReload()
+    {
+        if (!_isVisible)
+        {
+            _reloadPending = true;
+            return;
+        }
+
+        if (_reloadScheduled) return;
+        _reloadScheduled = true;
+        _ = Task.Delay(400).ContinueWith(_ => _dispatcher.Post(() =>
+        {
+            _reloadScheduled = false;
+            if (_isVisible) _ = LoadAsync();
+            else _reloadPending = true;
+        }), TaskScheduler.Default);
+    }
 
     partial void OnSearchTextChanged(string value) => ApplyFilter();
     partial void OnSelectedFilterChanged(string value) => ApplyFilter();
@@ -125,7 +161,7 @@ public sealed partial class HistoryViewModel : ObservableObject, INavigationAwar
             "Completed" => items.Where(i => i.Model.Status == DownloadStatus.Completed),
             "Failed" => items.Where(i => i.Model.Status == DownloadStatus.Failed),
             "Canceled" => items.Where(i => i.Model.Status == DownloadStatus.Canceled),
-            "Skipped" => items.Where(i => i.Model.Status == DownloadStatus.Skipped),
+            AlreadyDownloadedFilter => items.Where(i => i.Model.Status == DownloadStatus.Skipped),
             _ => items,
         };
         if (!string.IsNullOrWhiteSpace(SearchText))
@@ -137,11 +173,29 @@ public sealed partial class HistoryViewModel : ObservableObject, INavigationAwar
         }
 
         var list = items.ToList();
-        Groups = new ObservableCollection<HistoryGroup>(list.GroupBy(i => i.GroupKey).Select(g => new HistoryGroup(g.Key, g)));
+        // Rebuilding the groups resets the list's scroll position: skip it when nothing visible changed.
+        if (!SameAsShown(list))
+            Groups = new ObservableCollection<HistoryGroup>(list.GroupBy(i => i.GroupKey).Select(g => new HistoryGroup(g.Key, g)));
         IsEmpty = list.Count == 0;
         var completed = _all.Count(i => i.IsCompleted);
         var failed = _all.Count(i => i.IsFailed);
+        HasItems = _all.Count > 0;
+        HasFailed = failed > 0;
         Summary = $"{Format.Count(completed, "download")} completed" + (failed > 0 ? $" · {failed} failed" : string.Empty);
+    }
+
+    private bool SameAsShown(List<HistoryItemViewModel> list)
+    {
+        var shown = Groups.SelectMany(g => g).ToList();
+        if (shown.Count != list.Count) return false;
+        for (var i = 0; i < list.Count; i++)
+        {
+            var a = shown[i].Model;
+            var b = list[i].Model;
+            if (a.Id != b.Id || a.Status != b.Status || a.CompletedAt != b.CompletedAt || a.FilePath != b.FilePath) return false;
+        }
+
+        return true;
     }
 
     [RelayCommand]
@@ -205,18 +259,53 @@ public sealed partial class HistoryViewModel : ObservableObject, INavigationAwar
     [RelayCommand]
     private async Task RemoveAsync(HistoryItemViewModel item)
     {
-        await _queue.DeleteHistoryAsync([item.Model.Id]);
-        _all.Remove(item);
-        ApplyFilter();
+        try
+        {
+            await _queue.DeleteHistoryAsync([item.Model.Id]);
+            _all.Remove(item);
+            ApplyFilter();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Removing a history entry failed");
+            _notifications.ShowError("Couldn't remove the entry", ex.Message);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(HasItems))]
     private async Task ClearAsync()
     {
         if (_all.Count == 0) return;
         if (!await _dialogs.ConfirmAsync("Clear download history?", "All finished, failed and canceled entries will be removed from History. Downloaded files are not affected.", "Clear history", destructive: true))
             return;
-        await _queue.ClearHistoryAsync();
+        try
+        {
+            await _queue.ClearHistoryAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Clearing history failed");
+            _notifications.ShowError("Couldn't clear history", ex.Message);
+        }
+
         await LoadAsync();
+    }
+
+    /// <summary>Retries the failed downloads that are still in the queue.</summary>
+    [RelayCommand(CanExecute = nameof(HasFailed))]
+    private async Task RetryAllFailedAsync()
+    {
+        try
+        {
+            var ids = _all.Where(i => i.IsFailed).Select(i => i.Model.Id).ToHashSet();
+            var retried = await _queue.RetryFailedAsync(i => ids.Contains(i.Id));
+            if (retried > 0) _notifications.ShowSuccess("Retrying", $"{Format.Count(retried, "download")} added back to the queue.");
+            else _notifications.ShowInfo("Nothing to retry", "The failed downloads are no longer in the queue. Use \"Download again\" on an entry instead.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Retrying failed downloads failed");
+            _notifications.ShowError("Couldn't retry the downloads", ex.Message);
+        }
     }
 }

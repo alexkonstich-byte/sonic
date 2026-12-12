@@ -75,11 +75,17 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
         // Raised on a background thread (imports run off the UI thread).
         cookies.Changed += (_, _) => dispatcher.Post(() =>
         {
-            var wasSignedIn = IsSignedIn;
             RefreshSignIn();
             _cache.Clear(); // lists belong to the previous account
-            if (IsSignedIn && !wasSignedIn) _ = LoadAsync(reset: true);
-            else ApplyFilter();
+            _hasMore.Clear();
+            // Reload whenever signed in (also after re-importing while already signed in), or the list stays blank.
+            if (IsSignedIn) _ = LoadAsync(reset: true);
+            else
+            {
+                _cts?.Cancel();
+                Error = string.Empty;
+                ApplyFilter();
+            }
         });
     }
 
@@ -131,7 +137,13 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
         var feed = Feeds.FirstOrDefault(f => f.Key == key);
         if (feed is null || feed == SelectedFeed) return;
         SelectedFeed = feed;
-        if (_cache.ContainsKey(feed.Key)) ApplyFilter();
+        if (_cache.ContainsKey(feed.Key))
+        {
+            // The cached list loaded fine; an error shown for the previous feed doesn't apply to it.
+            _cts?.Cancel();
+            Error = string.Empty;
+            ApplyFilter();
+        }
         else await LoadAsync(reset: true);
     }
 
@@ -150,8 +162,9 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
         }
 
         _cts?.Cancel();
-        _cts = new CancellationTokenSource();
-        var token = _cts.Token;
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        var token = cts.Token;
         var feed = SelectedFeed;
         var list = reset || !_cache.TryGetValue(feed.Key, out var existing) ? [] : existing;
         if (reset) IsLoading = true;
@@ -166,7 +179,13 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
             list.AddRange(added);
             _cache[feed.Key] = list;
             _hasMore[feed.Key] = page.HasMore;
-            if (feed == SelectedFeed) ApplyFilter();
+            if (feed == SelectedFeed)
+            {
+                // "Load more" appends, so the list keeps its scroll position instead of jumping to the top.
+                if (!reset && SearchText.Trim().Length == 0) AppendItems(added);
+                else ApplyFilter();
+            }
+
             await MarkDownloadedAsync(added, token);
         }
         catch (OperationCanceledException)
@@ -175,14 +194,32 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
         catch (Exception ex) when (ex is YtDlpException or DependencyMissingException)
         {
             _logger.LogWarning(ex, "Loading YouTube feed {Feed} failed", feed.Feed);
-            Error = ex.Message;
+            if (ReferenceEquals(_cts, cts)) Error = ex.Message;
             _zapret.MaybeSuggest(ex.Message, "https://www.youtube.com/");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Loading YouTube feed {Feed} failed", feed.Feed);
+            if (ReferenceEquals(_cts, cts)) Error = "Couldn't load this list from YouTube. Try Refresh in a moment.";
         }
         finally
         {
-            IsLoading = false;
-            IsLoadingMore = false;
+            // A cancelled load must not hide the spinner of the newer load that replaced it.
+            if (ReferenceEquals(_cts, cts))
+            {
+                IsLoading = false;
+                IsLoadingMore = false;
+                if (feed == SelectedFeed) UpdateEmptyText();
+            }
         }
+    }
+
+    private void AppendItems(IReadOnlyList<FeedItemViewModel> added)
+    {
+        foreach (var item in added) Items.Add(item);
+        CanLoadMore = _hasMore.GetValueOrDefault(SelectedFeed.Key);
+        UpdateEmptyText();
+        UpdateSelection();
     }
 
     private async Task MarkDownloadedAsync(IReadOnlyList<FeedItemViewModel> items, CancellationToken token)
@@ -210,9 +247,28 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
         var item = new FeedItemViewModel(info);
         item.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(FeedItemViewModel.IsSelected)) SelectedCount = Items.Count(i => i.IsSelected);
+            if (e.PropertyName == nameof(FeedItemViewModel.IsSelected) && !_bulkSelecting) UpdateSelection();
         };
         return item;
+    }
+
+    private bool _bulkSelecting;
+
+    /// <summary>True when every shown item is selected (drives the "Select all" checkbox).</summary>
+    [ObservableProperty] private bool _allSelected;
+
+    private void UpdateSelection()
+    {
+        SelectedCount = Items.Count(i => i.IsSelected);
+        AllSelected = Items.Count > 0 && SelectedCount == Items.Count;
+    }
+
+    private void UpdateEmptyText()
+    {
+        var q = SearchText.Trim();
+        EmptyText = Items.Count == 0 && !IsLoading && Error.Length == 0 && _cache.ContainsKey(SelectedFeed.Key)
+            ? (q.Length > 0 ? "Nothing matches your search." : SelectedFeed.Empty)
+            : string.Empty;
     }
 
     private void ApplyFilter()
@@ -224,10 +280,8 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
             items = items.Where(i => i.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase) || i.Channel.Contains(q, StringComparison.CurrentCultureIgnoreCase));
         Items = new ObservableCollection<FeedItemViewModel>(items);
         CanLoadMore = _hasMore.GetValueOrDefault(SelectedFeed.Key) && q.Length == 0;
-        EmptyText = Items.Count == 0 && !IsLoading && Error.Length == 0 && _cache.ContainsKey(SelectedFeed.Key)
-            ? (q.Length > 0 ? "Nothing matches your search." : SelectedFeed.Empty)
-            : string.Empty;
-        SelectedCount = Items.Count(i => i.IsSelected);
+        UpdateEmptyText();
+        UpdateSelection();
     }
 
     [RelayCommand]
@@ -278,7 +332,17 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
     [RelayCommand]
     private void SelectAll(bool select)
     {
-        foreach (var i in Items) i.IsSelected = select;
+        _bulkSelecting = true;
+        try
+        {
+            foreach (var i in Items) i.IsSelected = select;
+        }
+        finally
+        {
+            _bulkSelecting = false;
+        }
+
+        UpdateSelection();
     }
 
     [RelayCommand]

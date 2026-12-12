@@ -82,4 +82,11 @@ public class MetadataHints
     public uint? Year { get; set; }
     public string? Genre { get; set; }
     public string? ArtworkUrl { get; set; }
+    public uint? DiscNumber { get; set; }
+    /// <summary>Name of the playlist the song was downloaded for (written as the Grouping tag).</summary>
+    public string? PlaylistName { get; set; }
+    /// <summary>Sonic playlist the song belongs to; its .m3u8 file in the download folder is kept up to date.</summary>
+    public int? PlaylistId { get; set; }
+    /// <summary>1-based position in that playlist (written as a PLAYLIST_POSITION tag).</summary>
+    public uint? PlaylistPosition { get; set; }
 }

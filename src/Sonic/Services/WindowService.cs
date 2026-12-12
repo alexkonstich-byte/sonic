@@ -21,6 +21,9 @@ public interface IWindowService
     bool ExitRequested { get; }
 
     void RequestExit();
+
+    /// <summary>Undoes <see cref="RequestExit"/> when the user decided to keep Sonic running after all.</summary>
+    void CancelExitRequest();
 }
 
 public sealed partial class WindowService : IWindowService
@@ -49,6 +52,8 @@ public sealed partial class WindowService : IWindowService
             _window.Close();
         });
     }
+
+    public void CancelExitRequest() => ExitRequested = false;
 
     public void BringToFront()
     {

@@ -16,6 +16,7 @@ public sealed record LocalMatch(PlaylistEntry Entry, string FilePath);
 public sealed class PlaylistDownloadPlan
 {
     public required int PlaylistId { get; init; }
+    public string? PlaylistName { get; init; }
     public required string Folder { get; init; }
     public int ScannedFiles { get; init; }
     /// <summary>Already linked to a downloaded file that exists.</summary>
@@ -48,7 +49,7 @@ public sealed record PlaylistQueueResult(int Queued, IReadOnlyList<PlaylistEntry
 public sealed class LocalTrackIndex
 {
     private const double ExactTolerance = 10;
-    private const double LooseTolerance = 15;
+    private const double LooseTolerance = 5;
     private readonly Dictionary<string, List<LocalAudioFile>> _exact = [];
     private readonly Dictionary<string, List<LocalAudioFile>> _loose = [];
 
@@ -71,13 +72,20 @@ public sealed class LocalTrackIndex
 
     public LocalAudioFile? Find(string? artist, string title, double durationSeconds) =>
         Best(_exact, TitleParser.NormalizeKey(artist, title), durationSeconds, ExactTolerance)
-        ?? Best(_loose, TitleParser.NormalizeKey(artist, StripVersion(title)), durationSeconds, LooseTolerance);
+        ?? Best(_loose, TitleParser.NormalizeKey(artist, StripVersion(title)), durationSeconds, LooseTolerance, needLength: true);
 
-    private static LocalAudioFile? Best(Dictionary<string, List<LocalAudioFile>> map, string key, double duration, double tolerance)
+    /// <param name="needLength">
+    /// Loose matches ("Song" for "Song (Remix)") only count when both lengths are known and close, so a remix or live
+    /// version on disk is never taken for the studio song.
+    /// </param>
+    private static LocalAudioFile? Best(Dictionary<string, List<LocalAudioFile>> map, string key, double duration, double tolerance, bool needLength = false)
     {
         if (!map.TryGetValue(key, out var candidates)) return null;
+        if (needLength && duration <= 0) return null;
         return candidates
-            .Where(c => duration <= 0 || c.DurationSeconds <= 0 || Math.Abs(c.DurationSeconds - duration) <= tolerance)
+            .Where(c => needLength
+                ? c.DurationSeconds > 0 && Math.Abs(c.DurationSeconds - duration) <= tolerance
+                : duration <= 0 || c.DurationSeconds <= 0 || Math.Abs(c.DurationSeconds - duration) <= tolerance)
             .OrderBy(c => duration > 0 && c.DurationSeconds > 0 ? Math.Abs(c.DurationSeconds - duration) : 0)
             .FirstOrDefault();
     }
@@ -105,7 +113,7 @@ public interface IPlaylistDownloadService
     Task<PlaylistQueueResult> QueueMissingAsync(PlaylistDownloadPlan plan, PlaylistDownloadOptions options, IProgress<int>? searched = null, CancellationToken cancellationToken = default);
 }
 
-public sealed class PlaylistDownloadService(
+public sealed partial class PlaylistDownloadService(
     IPlaylistService playlists,
     ITrackStore trackStore,
     IMetadataService metadata,
@@ -114,6 +122,7 @@ public sealed class PlaylistDownloadService(
     ILogger<PlaylistDownloadService> logger) : IPlaylistDownloadService
 {
     private const int SearchParallelism = 3;
+    private const int SearchResults = 8;
     private static readonly string[] UnwantedWords = ["karaoke", "cover", "instrumental", "8d", "slowed", "sped up", "nightcore", "reverb", "live"];
 
     public async Task<PlaylistDownloadPlan> AnalyzeAsync(int playlistId, string folder, IProgress<string>? progress = null, CancellationToken cancellationToken = default)
@@ -134,7 +143,7 @@ public sealed class PlaylistDownloadService(
             .Select(i => i.PlaylistEntryId!.Value)
             .ToHashSet();
 
-        var plan = new PlaylistDownloadPlan { PlaylistId = playlistId, Folder = folder, ScannedFiles = files.Count };
+        var plan = new PlaylistDownloadPlan { PlaylistId = playlistId, PlaylistName = playlist.Name, Folder = folder, ScannedFiles = files.Count };
         var number = 0;
         foreach (var entry in playlist.Entries.OrderBy(e => e.Position))
         {
@@ -246,11 +255,27 @@ public sealed class PlaylistDownloadService(
             try
             {
                 var query = string.IsNullOrWhiteSpace(entry.Artist) ? entry.Title : $"{entry.Artist} - {entry.Title}";
-                var results = await ytDlp.SearchAsync(query + " audio", 5, cancellationToken).ConfigureAwait(false);
-                best = PickBest(entry, results);
+                // YouTube sometimes fails a search under load; two more tries with a pause save most of them.
+                for (var attempt = 0; ; attempt++)
+                {
+                    try
+                    {
+                        var results = await ytDlp.SearchAsync(query + " audio", SearchResults, cancellationToken).ConfigureAwait(false);
+                        best = PickBest(entry, results);
+                        error = null;
+                        break;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException && attempt < 2)
+                    {
+                        error = ex;
+                        logger.LogInformation(ex, "Search for {Query} failed; retrying", query);
+                        await Task.Delay(TimeSpan.FromSeconds(5 * (attempt + 1)), cancellationToken).ConfigureAwait(false);
+                    }
+                }
             }
-            catch (YtDlpException ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                // Any failure (yt-dlp missing, bad output…) marks this song as failed instead of losing the whole run.
                 error = ex;
             }
             finally
@@ -297,11 +322,14 @@ public sealed class PlaylistDownloadService(
                         TrackNumber = entry.TrackNumber,
                         Year = entry.Year,
                         ArtworkUrl = entry.ArtworkUrl,
+                        PlaylistId = plan.PlaylistId,
+                        PlaylistName = plan.PlaylistName,
+                        PlaylistPosition = plan.Numbers.TryGetValue(entry.Id, out var position) ? (uint)position : null,
                     },
                 }, cancellationToken).ConfigureAwait(false);
                 Interlocked.Increment(ref queued);
             }
-            catch (Exception ex) when (ex is YtDlpException or ArgumentException or InvalidOperationException)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Not "not found": the search or the queue failed, so the song may well exist.
                 logger.LogWarning(ex, "Couldn't queue {Artist} - {Title}", entry.Artist, entry.Title);
@@ -315,21 +343,44 @@ public sealed class PlaylistDownloadService(
     }
 
     /// <summary>The closest-length result, skipping karaoke/cover/live versions the playlist didn't ask for.</summary>
+    /// <summary>
+    /// The best search result for a song: right length (within 25 s), title words present, the artist named in the
+    /// title or channel, and no karaoke/cover/live version the playlist didn't ask for.
+    /// </summary>
     public static MediaInfo? PickBest(PlaylistEntry entry, IReadOnlyList<MediaInfo> results)
     {
-        var wanted = (entry.Title + " " + entry.Album).ToLowerInvariant();
+        var wanted = Words(entry.Title + " " + entry.Album);
+        var titleWords = Words(TitleParser.Clean(entry.Title)).Where(w => w.Length > 1 || char.IsDigit(w[0])).ToList();
+        var artistWords = Words(entry.Artist).ToList();
         var candidates = results
             .Where(r => !string.IsNullOrWhiteSpace(r.Url) && !r.IsLive)
-            .Select(r => new
+            .Select(r =>
             {
-                Info = r,
-                Diff = entry.DurationSeconds > 0 && r.DurationSeconds is > 0 ? Math.Abs(r.DurationSeconds.Value - entry.DurationSeconds) : 0,
-                Unwanted = UnwantedWords.Any(w => r.Title.Contains(w, StringComparison.OrdinalIgnoreCase) && !wanted.Contains(w, StringComparison.Ordinal)),
+                var found = Words(r.Title + " " + r.Uploader + " " + r.Artist + " " + r.Track);
+                var titleShare = titleWords.Count == 0 ? 1 : titleWords.Count(found.Contains) / (double)titleWords.Count;
+                var artistNamed = artistWords.Count == 0 || artistWords.Any(found.Contains);
+                var unwanted = UnwantedWords.Any(w => ContainsWords(r.Title, w) && !wanted.IsSupersetOf(Words(w)));
+                var diff = entry.DurationSeconds > 0 && r.DurationSeconds is > 0 ? Math.Abs(r.DurationSeconds.Value - entry.DurationSeconds) : 0;
+                // Lower is better: length difference in seconds plus penalties for a weak or wrong match.
+                var score = diff + (unwanted ? 100 : 0) + (titleShare < 0.5 ? 40 : titleShare < 1 ? 6 : 0) + (artistNamed ? 0 : 6)
+                            + (r.Uploader?.EndsWith(" - Topic", StringComparison.Ordinal) == true ? -2 : 0);
+                return new { Info = r, Diff = diff, Score = score };
             })
             .Where(c => c.Diff <= 25)
-            .OrderBy(c => c.Unwanted)
-            .ThenBy(c => c.Diff)
+            .OrderBy(c => c.Score)
             .ToList();
         return candidates.FirstOrDefault()?.Info;
     }
+
+    private static HashSet<string> Words(string? text) =>
+        string.IsNullOrWhiteSpace(text)
+            ? []
+            : WordSplit().Split(text.ToLowerInvariant()).Where(w => w.Length > 0).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>Whole-word match, so "live" isn't found in "Oliver" nor "cover" in "Discover".</summary>
+    private static bool ContainsWords(string text, string phrase) =>
+        Regex.IsMatch(text, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(phrase)}(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    [GeneratedRegex(@"[^\p{L}\p{N}]+")]
+    private static partial Regex WordSplit();
 }

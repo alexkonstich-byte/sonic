@@ -10,8 +10,13 @@ public static class Format
     {
         if (seconds <= 0 || double.IsNaN(seconds)) return "–";
         var t = TimeSpan.FromSeconds(Math.Round(seconds));
-        return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture) : t.ToString(@"m\:ss", CultureInfo.InvariantCulture);
+        return t.TotalHours >= 1
+            ? string.Create(CultureInfo.InvariantCulture, $"{(long)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}")
+            : t.ToString(@"m\:ss", CultureInfo.InvariantCulture);
     }
+
+    /// <summary>Dates are always shown in English (the UI is English), whatever the Windows display language is.</summary>
+    private static readonly CultureInfo English = CultureInfo.GetCultureInfo("en-US");
 
     public static string Duration(double? seconds) => Duration(seconds ?? 0);
 
@@ -57,12 +62,21 @@ public static class Format
         if (delta.TotalHours < 1) return $"{(int)delta.TotalMinutes} min ago";
         if (delta.TotalDays < 1) return $"{(int)delta.TotalHours} hr ago";
         if (delta.TotalDays < 2) return "Yesterday";
-        if (delta.TotalDays < 7) return local.ToString("dddd", CultureInfo.CurrentCulture);
-        return local.ToString("d", CultureInfo.CurrentCulture);
+        if (delta.TotalDays < 7) return local.ToString("dddd", English);
+        return local.ToString("d", English);
     }
 
     public static string DateTimeShort(DateTime? utc) =>
-        utc is null ? string.Empty : (utc.Value.Kind == DateTimeKind.Utc ? utc.Value.ToLocalTime() : utc.Value).ToString("g", CultureInfo.CurrentCulture);
+        utc is null ? string.Empty : (utc.Value.Kind == DateTimeKind.Utc ? utc.Value.ToLocalTime() : utc.Value).ToString("g", English);
+
+    /// <summary>Short absolute time: "3:45 PM" for today, otherwise "Dec 12, 3:45 PM".</summary>
+    public static string TimeShort(DateTime utc)
+    {
+        var local = utc.Kind == DateTimeKind.Utc ? utc.ToLocalTime() : utc;
+        return local.Date == DateTime.Today ? local.ToString("t", English) : local.ToString("MMM d, h:mm tt", English);
+    }
+
+    public static string MonthYear(DateTime date) => date.ToString("MMMM yyyy", English);
 
     public static string AudioFormatName(AudioFormat format) => format switch
     {
@@ -123,7 +137,7 @@ public static class Format
         DownloadStatus.Failed => "Failed",
         DownloadStatus.Canceled => "Canceled",
         DownloadStatus.Paused => "Paused",
-        DownloadStatus.Skipped => "Skipped",
+        DownloadStatus.Skipped => "Already downloaded",
         _ => status.ToString(),
     };
 

@@ -6,7 +6,7 @@ using Sonic.Core.Models;
 
 namespace Sonic.Core.Services;
 
-public sealed class YtDlpService(
+public sealed partial class YtDlpService(
     IDependencyService dependencies,
     IProcessRunner runner,
     ICookieService cookies,
@@ -87,14 +87,42 @@ public sealed class YtDlpService(
         using var doc = JsonDocument.Parse(result.StandardOutput);
         var info = ParseInfo(doc.RootElement, feed);
         var entries = info.IsPlaylist ? info.Entries : [info];
-        return new FeedPage(entries, HasMore: entries.Count >= count);
+        // Count what yt-dlp returned, before private/deleted entries are dropped, to know whether more pages exist.
+        var raw = doc.RootElement.TryGetProperty("entries", out var rawEntries) && rawEntries.ValueKind == JsonValueKind.Array
+            ? rawEntries.GetArrayLength()
+            : entries.Count;
+        return new FeedPage(entries, HasMore: raw >= count);
     }
 
-    public async Task<MediaInfo> AnalyzeAsync(string url, CancellationToken cancellationToken = default)
+    /// <summary>Playlists longer than this are cut, so a huge channel doesn't hit the timeout.</summary>
+    private const int MaxPlaylistItems = 3000;
+
+    public Task<MediaInfo> AnalyzeAsync(string url, CancellationToken cancellationToken = default) => AnalyzeAsync(url, 0, cancellationToken);
+
+    private async Task<MediaInfo> AnalyzeAsync(string url, int depth, CancellationToken cancellationToken)
+    {
+        var info = await AnalyzeOnceAsync(url, cancellationToken).ConfigureAwait(false);
+        // A channel page lists its tabs (Videos, Shorts, Live) or an artist page its albums: open the first one.
+        if (depth == 0 && info is { IsPlaylist: true, Entries.Count: > 0 } && info.Entries.All(e => e.IsPlaylist))
+        {
+            logger.LogInformation("{Url} lists only playlists; opening the first: {First}", url, info.Entries[0].Url);
+            return await AnalyzeAsync(info.Entries[0].Url, depth + 1, cancellationToken).ConfigureAwait(false);
+        }
+
+        return info;
+    }
+
+    /// <summary>A video link that also names a playlist ("watch?v=X&amp;list=Y"): the user pasted one video.</summary>
+    internal static bool IsSingleVideoInPlaylist(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u)
+        && System.Web.HttpUtility.ParseQueryString(u.Query) is var q && !string.IsNullOrEmpty(q["v"]) && !string.IsNullOrEmpty(q["list"]);
+
+    private async Task<MediaInfo> AnalyzeOnceAsync(string url, CancellationToken cancellationToken)
     {
         var exe = dependencies.RequireYtDlp();
         using var cookieLease = cookies.Acquire();
-        var args = BaseArguments(cookieLease).Concat(["-J", "--flat-playlist", "--no-warnings", "--", url]).ToList();
+        var extra = IsSingleVideoInPlaylist(url) ? new[] { "--no-playlist" } : ["--playlist-end", MaxPlaylistItems.ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        var args = BaseArguments(cookieLease).Concat(["-J", "--flat-playlist", "--no-warnings"]).Concat(extra).Concat(["--", url]).ToList();
         var result = await runner.RunAsync(new ProcessRequest
         {
             FileName = exe,
@@ -218,9 +246,10 @@ public sealed class YtDlpService(
         if (media is null) throw new YtDlpException("yt-dlp finished but no audio file was produced.", result.StandardErrorTail, true);
 
         var info = Directory.EnumerateFiles(request.WorkingDirectory, "*.info.json").FirstOrDefault();
-        var thumb = Directory.EnumerateFiles(request.WorkingDirectory, "*.jpg").FirstOrDefault()
-            ?? Directory.EnumerateFiles(request.WorkingDirectory, "*.webp").FirstOrDefault()
-            ?? Directory.EnumerateFiles(request.WorkingDirectory, "*.png").FirstOrDefault();
+        // Only yt-dlp's own thumbnail ("media.*"): a cover Sonic prepared on an earlier try must not be picked up.
+        var thumb = new[] { "media.jpg", "media.webp", "media.png" }
+            .Select(n => Path.Combine(request.WorkingDirectory, n))
+            .FirstOrDefault(File.Exists);
         var subtitles = Directory.EnumerateFiles(request.WorkingDirectory, "media.*")
             .Where(f => YtDlpOutputParser.SubtitleExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
             .ToList();
@@ -253,12 +282,17 @@ public sealed class YtDlpService(
             .FirstOrDefault();
     }
 
+    [System.Text.RegularExpressions.GeneratedRegex("(Tab|Playlist|Album|Set|Sets|User|Channel|Artist)$")]
+    private static partial System.Text.RegularExpressions.Regex NestedListExtractor();
+
     internal static MediaInfo ParseInfo(JsonElement root, string? requestedUrl)
     {
         var type = Str(root, "_type");
         var url = Str(root, "webpage_url") ?? Str(root, "original_url") ?? Str(root, "url") ?? requestedUrl ?? string.Empty;
         var extractor = Str(root, "extractor_key") ?? Str(root, "ie_key") ?? Str(root, "extractor");
-        var isPlaylist = type is "playlist" or "multi_video";
+        // Flat entries that point at another list (a channel tab, a playlist, an album, a set) are playlists too.
+        var isPlaylist = type is "playlist" or "multi_video"
+                         || (type == "url" && Str(root, "ie_key") is { } ie && NestedListExtractor().IsMatch(ie));
 
         var entries = new List<MediaInfo>();
         if (isPlaylist && root.TryGetProperty("entries", out var entriesEl) && entriesEl.ValueKind == JsonValueKind.Array)
@@ -268,6 +302,9 @@ public sealed class YtDlpService(
                 if (e.ValueKind != JsonValueKind.Object) continue;
                 var entry = ParseInfo(e, null);
                 if (string.IsNullOrEmpty(entry.Url)) continue;
+                // Private and deleted videos stay in YouTube playlists but can't be downloaded; upcoming premieres neither.
+                if (entry.Title is "[Private video]" or "[Deleted video]" or "[Unavailable video]" || entry.IsUpcoming) continue;
+                if (Str(e, "availability") is "private" or "needs_auth" or "subscriber_only" or "premium_only") continue;
                 entries.Add(entry);
             }
         }
@@ -278,12 +315,14 @@ public sealed class YtDlpService(
         {
             foreach (var f in formatsEl.EnumerateArray())
             {
+                // A missing codec means "unknown" to yt-dlp (VK, Rutube, direct files), not "no stream".
                 var vcodecAny = Str(f, "vcodec");
-                if (vcodecAny is not null and not "none" && Num(f, "height") is > 0 and var hh && Str(f, "format_note") != "storyboard")
+                var fHeight = Num(f, "height");
+                if (vcodecAny is not "none" && fHeight is > 0 and var hh && Str(f, "format_note") != "storyboard" && Str(f, "ext") != "mhtml")
                     heights.Add((int)hh);
                 var acodec = Str(f, "acodec");
-                if (acodec is null or "none") continue;
-                var vcodec = Str(f, "vcodec");
+                if (acodec is "none" || (acodec is null && vcodecAny is null && fHeight is null && Str(f, "ext") == "mhtml")) continue;
+                var vcodec = vcodecAny is null && fHeight is > 0 ? "unknown" : vcodecAny;
                 formats.Add(new MediaFormat
                 {
                     FormatId = Str(f, "format_id") ?? string.Empty,
@@ -318,16 +357,32 @@ public sealed class YtDlpService(
         if (artist is null && root.TryGetProperty("artists", out var artistsEl) && artistsEl.ValueKind == JsonValueKind.Array)
             artist = string.Join(", ", artistsEl.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrWhiteSpace(x)));
         if (string.IsNullOrWhiteSpace(artist)) artist = null;
+        var track = Str(root, "track");
+        string? albumArtist = Str(root, "album_artist");
+        if (albumArtist is null && root.TryGetProperty("album_artists", out var aaEl) && aaEl.ValueKind == JsonValueKind.Array)
+            albumArtist = string.Join(", ", aaEl.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrWhiteSpace(x)));
+        if (string.IsNullOrWhiteSpace(albumArtist)) albumArtist = null;
+
+        // Song details are trusted on music sites, or when the title names the song. Elsewhere they describe
+        // background music (TikTok "original sound", a vlog with a licensed track) and would mislabel the video.
+        var source = SourceDetector.FromExtractor(extractor, url);
+        var title = Str(root, "title");
+        var musicMeta = source is SourcePlatform.YouTubeMusic or SourcePlatform.SoundCloud or SourcePlatform.Bandcamp
+                        || track is null
+                        || (title is not null && title.Contains(track, StringComparison.OrdinalIgnoreCase));
 
         return new MediaInfo
         {
             Id = Str(root, "id") ?? string.Empty,
             Url = url,
             Title = Str(root, "title") ?? Str(root, "id") ?? "Untitled",
-            Uploader = TitleParser.CleanUploader(Str(root, "uploader") ?? Str(root, "channel") ?? Str(root, "playlist_uploader")),
-            Artist = artist,
-            Track = Str(root, "track"),
-            Album = Str(root, "album"),
+            Uploader = TitleParser.CleanUploader(Str(root, "uploader") ?? Str(root, "channel") ?? Str(root, "creator")
+                                                 ?? Str(root, "playlist_uploader") ?? Str(root, "uploader_id")),
+            Artist = musicMeta ? artist : null,
+            Track = musicMeta ? track : null,
+            Album = musicMeta ? Str(root, "album") : null,
+            AlbumArtist = musicMeta ? albumArtist : null,
+            DiscNumber = (uint?)Num(root, "disc_number"),
             Genre = genre,
             ReleaseYear = year,
             TrackNumber = (uint?)Num(root, "track_number"),
@@ -336,7 +391,8 @@ public sealed class YtDlpService(
             Extractor = extractor,
             Source = SourceDetector.FromExtractor(extractor, url),
             IsPlaylist = isPlaylist,
-            IsLive = root.TryGetProperty("is_live", out var live) && live.ValueKind == JsonValueKind.True,
+            IsLive = (root.TryGetProperty("is_live", out var live) && live.ValueKind == JsonValueKind.True) || Str(root, "live_status") == "is_live",
+            IsUpcoming = Str(root, "live_status") == "is_upcoming",
             AudioFormats = shownFormats,
             Entries = entries,
             UploadDate = Str(root, "upload_date"),

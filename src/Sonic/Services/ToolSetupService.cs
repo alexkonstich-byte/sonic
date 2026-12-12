@@ -23,25 +23,37 @@ public sealed class ToolSetupService(
 {
     public async Task RunAsync()
     {
-        if (settings.Current.AutoInstallTools)
+        try
         {
-            foreach (var kind in new[] { ToolKind.YtDlp, ToolKind.Ffmpeg, ToolKind.Deno })
-            {
-                var status = dependencies.GetStatus(kind);
-                var missing = status.State is ToolState.Missing or ToolState.Error;
-                // yt-dlp breaks when sites change, so Sonic keeps the copy it manages up to date.
-                var update = kind == ToolKind.YtDlp && status is { State: ToolState.UpdateAvailable, IsManaged: true };
-                if (!missing && !update) continue;
-                await InstallAsync(kind, status, update);
-            }
-        }
-        else
-        {
-            ReportMissing();
-        }
+            // zapret first ("Start with Sonic"; it checks for a VPN itself): if the provider blocks GitHub or YouTube,
+            // the tool downloads below need it. If the user declines the UAC prompt here, EnsureIfBlockedAsync won't
+            // ask again.
+            await zapret.AutoStartAsync();
 
-        await zapret.AutoStartAsync();
-        await zapret.EnsureIfBlockedAsync();
+            if (settings.Current.AutoInstallTools)
+            {
+                foreach (var kind in new[] { ToolKind.YtDlp, ToolKind.Ffmpeg, ToolKind.Deno })
+                {
+                    var status = dependencies.GetStatus(kind);
+                    var missing = status.State is ToolState.Missing or ToolState.Error;
+                    // yt-dlp breaks when sites change, so Sonic keeps the copy it manages up to date.
+                    var update = kind == ToolKind.YtDlp && status is { State: ToolState.UpdateAvailable, IsManaged: true };
+                    if (!missing && !update) continue;
+                    await InstallAsync(kind, status, update);
+                }
+            }
+            else
+            {
+                ReportMissing();
+            }
+
+            await zapret.EnsureIfBlockedAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Tool setup failed");
+            notifications.ShowError("Setup problem", $"{ex.Message} You can install the tools from Settings › Integrations.");
+        }
     }
 
     private async Task InstallAsync(ToolKind kind, ToolStatus status, bool update)

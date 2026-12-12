@@ -44,8 +44,15 @@ public sealed class SettingsService(IAppPaths paths, ILogger<SettingsService> lo
                 }
                 catch (JsonException ex)
                 {
-                    logger.LogError(ex, "Settings file is corrupt; backing it up and using defaults.");
-                    File.Copy(paths.SettingsPath, paths.SettingsPath + ".corrupt", overwrite: true);
+                    logger.LogError(ex, "Settings file is corrupt; backing it up as settings.json.bad and using defaults.");
+                    BackUpBadFile();
+                    _current = new AppSettings();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Locked by another program, no permission, disk error: start with defaults rather than not at all.
+                    logger.LogError(ex, "Settings file couldn't be read; using defaults.");
+                    BackUpBadFile();
                     _current = new AppSettings();
                 }
             }
@@ -55,6 +62,18 @@ public sealed class SettingsService(IAppPaths paths, ILogger<SettingsService> lo
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private void BackUpBadFile()
+    {
+        try
+        {
+            File.Copy(paths.SettingsPath, paths.SettingsPath + ".bad", overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Couldn't keep a copy of the unreadable settings file");
         }
     }
 

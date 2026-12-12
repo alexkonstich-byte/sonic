@@ -60,8 +60,36 @@ public static class Program
         }
 
         var activation = AppInstance.GetCurrent().GetActivatedEventArgs();
-        // Redirect on a worker thread: blocking the STA thread on this call can deadlock COM.
-        Task.Run(() => mainInstance.RedirectActivationToAsync(activation).AsTask()).Wait(TimeSpan.FromSeconds(10));
+        try
+        {
+            // Redirect on a worker thread: blocking the STA thread on this call can deadlock COM.
+            if (!Task.Run(() => mainInstance.RedirectActivationToAsync(activation).AsTask()).Wait(TimeSpan.FromSeconds(10)))
+                LogRedirectProblem("Forwarding to the running Sonic timed out after 10 s; the link was not delivered", null);
+        }
+        catch (Exception ex)
+        {
+            LogRedirectProblem("Forwarding to the running Sonic failed; the link was not delivered", ex);
+        }
+
         return true;
+    }
+
+    /// <summary>
+    /// This second process has no logger, and the main instance holds sonic-*.log open, so the problem goes to a
+    /// small file of its own next to it. Never throws.
+    /// </summary>
+    private static void LogRedirectProblem(string message, Exception? ex)
+    {
+        try
+        {
+            var args = string.Join(' ', Environment.GetCommandLineArgs().Skip(1));
+            var logs = new Sonic.Core.Services.AppPaths().LogsDirectory;
+            File.AppendAllText(Path.Combine(logs, "redirect.log"),
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [WRN] {message}. Arguments: {args}{(ex is null ? string.Empty : Environment.NewLine + ex)}{Environment.NewLine}");
+        }
+        catch (Exception)
+        {
+            // Nothing else can be done from here.
+        }
     }
 }

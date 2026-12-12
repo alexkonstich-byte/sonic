@@ -56,45 +56,71 @@ public sealed partial class HomeViewModel
     /// <summary>Quick download only makes sense for real links (Spotify links download everything they point at).</summary>
     public bool CanQuickDownload => HasUrl && !IsSearchQuery;
 
+    /// <summary>What the quick-download button will actually do for the link in the box.</summary>
+    public string QuickDownloadToolTip =>
+        IsSpotifyUrl ? "Download everything this Spotify link points at right away (Ctrl+Enter)"
+        : SourceDetector.TryNormalizeUrl(Url, out var uri) && LooksLikeCollection(uri) ? "Open this playlist or channel to choose what to download (Ctrl+Enter)"
+        : "Download right away with the current options, without analyzing (Ctrl+Enter)";
+
+    /// <summary>
+    /// Playlist, channel, set or album links: queueing them as one item would download a single video (or fail),
+    /// so quick download sends them to Analyze instead.
+    /// </summary>
+    private static bool LooksLikeCollection(Uri uri)
+    {
+        var path = uri.AbsolutePath;
+        var query = uri.Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2)[0]).ToList();
+        if (query.Contains("list") && !query.Contains("v")) return true;
+        if (path.StartsWith("/playlist", StringComparison.OrdinalIgnoreCase)) return true;
+        // YouTube channels; TikTok-style /@user/video/123 is a single video.
+        if (path.StartsWith("/@", StringComparison.Ordinal) && !path.Contains("/video/", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.StartsWith("/channel/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/c/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/user/", StringComparison.OrdinalIgnoreCase)) return true;
+        return path.Contains("/sets/", StringComparison.OrdinalIgnoreCase) || path.Contains("/album/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private const string SearchErrorTitle = "Couldn't search YouTube";
+
     private async Task SearchAsync()
     {
         var query = Url.Trim();
-        _searchCts?.Cancel();
-        _searchCts = new CancellationTokenSource();
-        var token = _searchCts.Token;
+        ResetAnalysisState();
+        // Each search owns its token source; a cancelled older search must not end the newer one's progress.
+        var cts = new CancellationTokenSource();
+        _searchCts = cts;
+        var token = cts.Token;
         IsSearching = true;
-        AnalysisError = string.Empty;
-        Analysis = null;
-        SearchResults.Clear();
         SearchTitle = $"Results for \"{query}\"";
         try
         {
             var results = await Task.Run(() => _ytDlp.SearchAsync(query, 15, token), token);
             if (token.IsCancellationRequested) return;
             foreach (var r in results.Where(r => !string.IsNullOrWhiteSpace(r.Url))) SearchResults.Add(new SearchResultItem(r));
-            if (SearchResults.Count == 0) AnalysisError = $"Nothing found for \"{query}\".";
+            if (SearchResults.Count == 0) ShowError("Nothing found", $"Nothing found for \"{query}\".");
             _ = MarkDownloadedAsync(SearchResults.ToList(), token);
         }
         catch (OperationCanceledException)
         {
         }
+        catch (Exception) when (token.IsCancellationRequested)
+        {
+        }
         catch (DependencyMissingException ex)
         {
-            AnalysisError = ex.Message;
+            ShowError(SearchErrorTitle, DescribeToolError(ex, "Search"));
         }
         catch (YtDlpException ex)
         {
-            AnalysisError = ex.Message;
+            ShowError(SearchErrorTitle, DescribeToolError(ex, "Search"));
             App.GetService<IZapretAdvisor>().MaybeSuggest(ex.Message, "https://www.youtube.com/");
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Search failed");
-            AnalysisError = "Search failed: " + ex.Message;
+            ShowError(SearchErrorTitle, "Search failed: " + ex.Message);
         }
         finally
         {
-            IsSearching = false;
+            if (ReferenceEquals(cts, _searchCts)) IsSearching = false;
             OnPropertyChanged(nameof(HasSearchResults));
         }
     }
@@ -120,6 +146,7 @@ public sealed partial class HomeViewModel
     private void ClearSearch()
     {
         _searchCts?.Cancel();
+        _searchCts = null;
         SearchResults.Clear();
         SearchTitle = string.Empty;
         IsSearching = false;
@@ -131,7 +158,7 @@ public sealed partial class HomeViewModel
     {
         ClearSearch();
         Url = item.Info.Url;
-        await AnalyzeAsync();
+        if (AnalyzeCommand.CanExecute(null)) await AnalyzeCommand.ExecuteAsync(null);
     }
 
     [RelayCommand]
@@ -152,19 +179,25 @@ public sealed partial class HomeViewModel
 
     // ---------------------------------------------------------------- Quick download
 
+    /// <summary>Links being queued right now; a double click or Ctrl+Enter plus the button must not queue the same link twice.</summary>
+    private readonly HashSet<string> _quickEnqueueing = new(StringComparer.OrdinalIgnoreCase);
+
+    private const string QuickDownloadErrorTitle = "Couldn't download this link";
+
     /// <summary>Queues the link with the current options, skipping analysis.</summary>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanQuickDownload))]
     private async Task QuickDownloadAsync()
     {
         if (!SourceDetector.TryNormalizeUrl(Url, out var uri))
         {
-            AnalysisError = "That doesn't look like a valid link.";
+            ShowError(QuickDownloadErrorTitle, "That doesn't look like a valid link.");
             return;
         }
 
-        if (IsSpotifyUrl)
+        // Spotify links download everything they point at; playlists and channels need picking what to get.
+        if (IsSpotifyUrl || LooksLikeCollection(uri))
         {
-            await AnalyzeAsync();
+            if (AnalyzeCommand.CanExecute(null)) await AnalyzeCommand.ExecuteAsync(null);
             return;
         }
 
@@ -175,10 +208,23 @@ public sealed partial class HomeViewModel
     {
         if (SourceDetector.IsProtectedStreamingService(url))
         {
-            AnalysisError = "This is a DRM-protected streaming service, so its audio can't be downloaded.";
+            ShowError(QuickDownloadErrorTitle, "This is a DRM-protected streaming service, so its audio can't be downloaded.");
             return false;
         }
 
+        if (!_quickEnqueueing.Add(url)) return false;
+        try
+        {
+            return await QuickEnqueueCoreAsync(url, kind, info);
+        }
+        finally
+        {
+            _quickEnqueueing.Remove(url);
+        }
+    }
+
+    private async Task<bool> QuickEnqueueCoreAsync(string url, MediaKind kind, MediaInfo? info)
+    {
         var sameKind = kind == (IsVideoMode ? MediaKind.Video : MediaKind.Audio);
         var template = sameKind ? FilenameTemplate : kind == MediaKind.Video ? _settings.Current.VideoFilenameTemplate : _settings.Current.FilenameTemplate;
         if (FileNameHelper.ValidateTemplate(template, kind) is { } templateError)
@@ -244,10 +290,25 @@ public sealed partial class HomeViewModel
     public bool HasPreviousDownload => PreviousDownload is not null;
     public bool PreviousFileExists => PreviousDownload?.FilePath is { } p && (File.Exists(p) || Directory.Exists(p));
 
-    public string PreviousDownloadText => PreviousDownload is not { } p ? string.Empty
-        : $"Downloaded {Format.RelativeTime(p.CompletedAt ?? p.CreatedAt)} as {(p.Kind == MediaKind.Video ? "video" : "audio")}"
-          + (p.FilePath is { } path ? $": {Path.GetFileName(path)}" : ".")
-          + (PreviousFileExists ? string.Empty : " (the file is no longer there)");
+    /// <summary>
+    /// Says which kind was downloaded compared with the current Audio/Video mode, and only claims the file is gone
+    /// when a path is known and missing.
+    /// </summary>
+    public string PreviousDownloadText
+    {
+        get
+        {
+            if (PreviousDownload is not { } p) return string.Empty;
+            var previousKind = p.Kind == MediaKind.Video ? "video" : "audio";
+            var text = $"Downloaded {Format.RelativeTime(p.CompletedAt ?? p.CreatedAt)} as {previousKind}";
+            if (p.FilePath is { } path)
+                text += $": {Path.GetFileName(path)}" + (PreviousFileExists ? string.Empty : " (the file is no longer there)");
+            text += ".";
+            var currentKind = IsVideoMode ? MediaKind.Video : MediaKind.Audio;
+            if (p.Kind != currentKind) text += $" This download will save it as {(IsVideoMode ? "video" : "audio")}.";
+            return text;
+        }
+    }
 
     private async Task CheckPreviousDownloadAsync(MediaInfo info)
     {
@@ -330,6 +391,9 @@ public sealed partial class HomeViewModel
         });
     }
 
+    private string SettingsTemplateFor(MediaKind kind) =>
+        kind == MediaKind.Video ? _settings.Current.VideoFilenameTemplate : _settings.Current.FilenameTemplate;
+
     private void ApplyPreset(DownloadPreset preset)
     {
         _applyingPreset = true;
@@ -355,8 +419,9 @@ public sealed partial class HomeViewModel
                 if (Analysis is { IsPlaylist: false } info) BuildVideoChoices(info);
             }
 
-            FilenameTemplate = preset.FilenameTemplate ?? FileNameHelper.DefaultTemplateFor(preset.Kind);
-            if (!string.IsNullOrWhiteSpace(preset.OutputDirectory)) SaveToFolder = preset.OutputDirectory;
+            // No template / folder in the preset means "my usual one" from Settings, not the built-in default.
+            FilenameTemplate = preset.FilenameTemplate ?? SettingsTemplateFor(preset.Kind);
+            SaveToFolder = string.IsNullOrWhiteSpace(preset.OutputDirectory) ? DefaultFolder : preset.OutputDirectory;
             RaiseModeProperties();
             UpdatePreview();
         }
@@ -383,7 +448,8 @@ public sealed partial class HomeViewModel
             Format = SelectedFormat.Value,
             Quality = SelectedQuality.Value,
             Video = kind == MediaKind.Video ? BuildVideoOptions() : null,
-            FilenameTemplate = FilenameTemplate == FileNameHelper.DefaultTemplateFor(kind) ? null : FilenameTemplate,
+            // Null follows the Settings template when applied, so store it only when it differs from that.
+            FilenameTemplate = FilenameTemplate == SettingsTemplateFor(kind) ? null : FilenameTemplate,
             OutputDirectory = string.Equals(SaveToFolder.Trim(), DefaultFolder, StringComparison.OrdinalIgnoreCase) ? null : SaveToFolder.Trim(),
         };
         // Picked subtitle tracks are per-video; keep the language list instead.

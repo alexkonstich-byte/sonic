@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
@@ -43,7 +44,7 @@ public sealed partial class PlaylistItemChoice(MediaInfo info, int index) : Obse
     /// <summary>Channel · upload date.</summary>
     public string Subtitle => string.Join(" · ", new[] { Info.DisplayArtist, PlaylistEntryDetails.FormatUploadDate(Info.UploadDate) }.Where(s => !string.IsNullOrEmpty(s)));
 
-    public string? Thumbnail => Info.ThumbnailUrl ?? (Info.Source == SourcePlatform.YouTube && Info.Id.Length == 11 ? $"https://i.ytimg.com/vi/{Info.Id}/mqdefault.jpg" : null);
+    public string? Thumbnail => Info.ThumbnailUrl ?? (Info.Source is SourcePlatform.YouTube or SourcePlatform.YouTubeMusic && Info.Id.Length == 11 ?$"https://i.ytimg.com/vi/{Info.Id}/mqdefault.jpg" : null);
     public string DurationText => Info.DurationSeconds is > 0 ? Helpers.Format.Duration(Info.DurationSeconds) : string.Empty;
 
     [ObservableProperty]
@@ -77,6 +78,18 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     private readonly ILogger<HomeViewModel> _logger;
     private CancellationTokenSource? _analyzeCts;
     private CancellationTokenSource? _detailsCts;
+
+    /// <summary>The link box text the shown analysis belongs to; editing the box to something else drops the stale card.</summary>
+    private string? _analyzedUrl;
+
+    /// <summary>Set while Select all/none flips every row, so each row doesn't recount the whole list.</summary>
+    private bool _bulkSelecting;
+
+    /// <summary>A header refresh is already scheduled; background details arrive per row and would otherwise re-render the header for each one.</summary>
+    private bool _headerRefreshPending;
+
+    /// <summary>The page moves keyboard focus back to the link box (after Clear, Download, Quick download).</summary>
+    public event EventHandler? FocusUrlRequested;
 
     public HomeViewModel(
         IYtDlpService ytDlp,
@@ -130,6 +143,11 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         {
             ApplyDefaultFolder();
             if (!_settings.Current.Presets.Select(p => p.Id).SequenceEqual(Presets.Select(p => p.Id))) LoadPresets();
+            // Both checkboxes are shared with Download all / Download a list, which may have changed them.
+            _numberPlaylistFiles = null;
+            OnPropertyChanged(nameof(DownloadInOrder));
+            OnPropertyChanged(nameof(NumberPlaylistFiles));
+            UpdatePreview(); // "Clean up titles" changes the file name.
         });
         SearchResults.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasSearchResults));
 
@@ -146,8 +164,8 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     public ObservableCollection<PlaylistItemChoice> PlaylistItems { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SourceName), nameof(SourceGlyph), nameof(HasUrl), nameof(IsSpotifyUrl), nameof(IsSpotifySongList), nameof(AnalyzeButtonText), nameof(IsSearchQuery), nameof(CanQuickDownload))]
-    [NotifyCanExecuteChangedFor(nameof(AnalyzeCommand))]
+    [NotifyPropertyChangedFor(nameof(SourceName), nameof(SourceGlyph), nameof(HasUrl), nameof(IsSpotifyUrl), nameof(IsSpotifySongList), nameof(AnalyzeButtonText), nameof(IsSearchQuery), nameof(CanQuickDownload), nameof(QuickDownloadToolTip))]
+    [NotifyCanExecuteChangedFor(nameof(AnalyzeCommand), nameof(QuickDownloadCommand))]
     private string _url = string.Empty;
 
     [ObservableProperty] private SourcePlatform _detectedSource;
@@ -160,6 +178,32 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     [ObservableProperty] private string _analyzingText = AnalyzingLinkText;
 
     private const string AnalyzingLinkText = "Analyzing link…";
+
+    /// <summary>Every run starts with the plain text; a Spotify run then replaces it, so a previous run's "3 of 40" never lingers.</summary>
+    partial void OnIsAnalyzingChanged(bool value)
+    {
+        if (value) AnalyzingText = AnalyzingLinkText;
+    }
+
+    private const string AnalyzeErrorTitle = "Couldn't analyze this link";
+
+    /// <summary>Title of the error bar; searches and Spotify downloads fail differently from analyzing a link.</summary>
+    [ObservableProperty] private string _analysisErrorTitle = AnalyzeErrorTitle;
+
+    private void ShowError(string title, string message)
+    {
+        AnalysisErrorTitle = title;
+        AnalysisError = message;
+    }
+
+    /// <summary>Tool errors are logged; while the tool is still being installed or checked, say so instead of "not installed".</summary>
+    private string DescribeToolError(Exception ex, string context)
+    {
+        _logger.LogWarning(ex, "{Context} failed", context);
+        return ex is DependencyMissingException missing && Tools.Get(missing.Kind).IsChecking
+            ? $"{Tools.Get(missing.Kind).DisplayName} is still being set up — try again in a moment."
+            : ex.Message;
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAnalysis), nameof(IsSingleItem), nameof(IsPlaylist), nameof(AnalysisTitle), nameof(AnalysisSubtitle),
@@ -197,6 +241,13 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
     [ObservableProperty] private FormatChoice? _selectedSourceFormat;
     [ObservableProperty] private int _selectedPlaylistCount;
+
+    private void OnPlaylistItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // Rows also change while their details load in the background; only ticking a box changes the count.
+        if (_bulkSelecting || e.PropertyName != nameof(PlaylistItemChoice.IsSelected)) return;
+        SelectedPlaylistCount = PlaylistItems.Count(p => p.IsSelected);
+    }
     [ObservableProperty] private bool _hasRecentPlaylists;
 
     // ---- Audio / video mode ----
@@ -260,7 +311,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
                  {
                      nameof(IsVideoMode), nameof(ShowAudioOptions), nameof(ShowSourceFormat), nameof(IsSubtitleEnabled),
                      nameof(ShowSubtitleChoices), nameof(ShowSubtitleLanguageBox), nameof(ShowNoSubtitles), nameof(ShowNoVideoWarning), nameof(TokensHint),
-                     nameof(QualityHint),
+                     nameof(QualityHint), nameof(PreviousDownloadText),
                  })
             OnPropertyChanged(name);
     }
@@ -298,24 +349,43 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
         // For a playlist, the first row: its details may have been loaded in full since the analysis.
         var info = Analysis is { IsPlaylist: false } single ? single : PlaylistItems.FirstOrDefault()?.Info ?? Analysis?.Entries.FirstOrDefault();
+        // Mirrors DownloadPipeline: a missing uploader or date stays missing ("Unknown…"), so the preview matches the saved file.
         var title = info?.Title ?? "Example title";
-        var uploader = info?.Uploader ?? "Channel";
+        var uploader = info?.Uploader;
         if (kind == MediaKind.Video)
         {
             var height = SelectedVideoQuality?.Value is > 0 and var h ? Math.Min(h, info?.VideoHeights.FirstOrDefault() is > 0 and var max ? max : h) : info?.VideoHeights.FirstOrDefault();
-            FilenamePreview = FileNameHelper.ExpandVideoTemplate(FilenameTemplate, title, uploader, info?.Id ?? "dQw4w9WgXcQ", info?.UploadDate ?? DateTime.Today.ToString("yyyyMMdd"), height)
+            FilenamePreview = FileNameHelper.ExpandVideoTemplate(FilenameTemplate, title, uploader, info?.Id ?? "dQw4w9WgXcQ", info?.UploadDate, height)
                               + "." + SelectedContainer.Value.ToString().ToLowerInvariant();
         }
         else
         {
-            var meta = new TrackMetadata { Title = info?.Track ?? TitleParser.Clean(title), Artist = info?.Artist, Album = info?.Album, Year = info?.ReleaseYear };
-            if (info?.Track is null && info?.Artist is null && TitleParser.TrySplitArtistTitle(title, out var a, out var t))
+            // Same steps as DownloadPipeline.BuildMetadata (titles are cleaned only when Settings say so).
+            var artist = info?.Artist;
+            var trackTitle = info?.Track;
+            if (trackTitle is null)
             {
-                meta.Artist = a;
-                meta.Title = t;
+                if (artist is null && TitleParser.TrySplitArtistTitle(title, out var a, out var t))
+                {
+                    artist = a;
+                    trackTitle = t;
+                }
+                else
+                {
+                    trackTitle = _settings.Current.CleanTitles ? TitleParser.Clean(title) : title;
+                }
             }
 
-            meta.Artist ??= uploader;
+            artist ??= uploader;
+            var meta = new TrackMetadata
+            {
+                Title = string.IsNullOrWhiteSpace(trackTitle) ? null : trackTitle.Trim(),
+                Artist = string.IsNullOrWhiteSpace(artist) ? null : TitleParser.CleanUploader(artist)?.Trim(),
+                Album = info?.Album,
+                TrackNumber = info?.TrackNumber,
+                Year = info?.ReleaseYear,
+                Genre = info?.Genre,
+            };
             var ext = SelectedFormat.Value == AudioFormat.Original ? ".m4a" : FileNameHelper.GetExtension(SelectedFormat.Value);
             FilenamePreview = FileNameHelper.ExpandTemplate(FilenameTemplate, meta, uploader, info?.Id) + ext;
         }
@@ -378,7 +448,8 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         };
     }
 
-    private DownloadRequest CreateRequest(MediaInfo info, string? title, string? artist, string? sequenceKey = null) => new()
+    /// <param name="thumbnail">Artwork for the Downloads row when the source gave none (playlist rows guess the YouTube thumbnail).</param>
+    private DownloadRequest CreateRequest(MediaInfo info, string? title, string? artist, string? sequenceKey = null, string? thumbnail = null) => new()
     {
         SequenceKey = sequenceKey,
         Url = info.Url,
@@ -388,7 +459,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         OutputDirectory = SaveToFolder.Trim(),
         Title = title,
         Artist = artist,
-        ThumbnailUrl = info.ThumbnailUrl,
+        ThumbnailUrl = info.ThumbnailUrl ?? thumbnail,
         DurationSeconds = info.DurationSeconds,
         FormatId = IsVideoMode || info.IsPlaylist ? null : SelectedSourceFormat?.Format?.FormatId,
         Format = SelectedFormat.Value,
@@ -440,7 +511,8 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
             _ => "Download from Spotify",
         }
         : IsSearchQuery ? "Search" : "Analyze";
-    public string SourceName => HasUrl ? SourceDetector.GetDisplayName(DetectedSource) : string.Empty;
+    /// <summary>Empty for search text and unparsable input, so the page doesn't claim an "Unknown link detected".</summary>
+    public string SourceName => HasUrl && !IsSearchQuery && DetectedSource != SourcePlatform.Unknown ? SourceDetector.GetDisplayName(DetectedSource) : string.Empty;
     public string SourceGlyph => Glyphs.ForSource(DetectedSource);
 
     public bool HasAnalysis => Analysis is not null;
@@ -462,8 +534,9 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     public string AnalysisDuration => Analysis?.DurationSeconds is > 0 ? Format.Duration(Analysis.DurationSeconds) : string.Empty;
     public string AnalysisPlatform => Analysis is null ? string.Empty : SourceDetector.GetDisplayName(Analysis.Source);
     public string AnalysisPlatformGlyph => Glyphs.ForSource(Analysis?.Source ?? SourcePlatform.Unknown);
-    public string PlaylistSummaryText => Analysis is { IsPlaylist: true } a
-        ? $"{Format.Count(a.Entries.Count, "item")}" + (a.Entries.Sum(e => e.DurationSeconds ?? 0) is > 0 and var total ? $" · {Format.LongDuration(total)}" : string.Empty)
+    /// <summary>Counted from the rows, whose durations fill in as their details load in the background.</summary>
+    public string PlaylistSummaryText => Analysis is { IsPlaylist: true }
+        ? $"{Format.Count(PlaylistItems.Count, "item")}" + (PlaylistItems.Sum(p => p.Info.DurationSeconds ?? 0) is > 0 and var total ? $" · {Format.LongDuration(total)}" : string.Empty)
         : string.Empty;
 
     public bool IsQualityEnabled => SelectedFormat.Value is not (AudioFormat.Flac or AudioFormat.Wav or AudioFormat.Original);
@@ -479,6 +552,39 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     {
         DetectedSource = SourceDetector.Detect(value);
         AnalysisError = string.Empty;
+        // A card for another link would download the old link with the new one in the box.
+        if (Analysis is not null && !string.Equals(value.Trim(), _analyzedUrl, StringComparison.Ordinal)) ResetAnalysisState();
+    }
+
+    /// <summary>
+    /// Drops everything a previous analysis, search or Spotify run left behind (and stops it), so a new run or
+    /// Clear never shows or downloads stale rows, formats or qualities. The link box is left alone.
+    /// </summary>
+    private void ResetAnalysisState()
+    {
+        _analyzeCts?.Cancel();
+        _analyzeCts = null;
+        CancelEntryDetails();
+        ClearSearch();
+        _analyzedUrl = null;
+        Analysis = null;
+        AnalysisError = string.Empty;
+        PlaylistItems.Clear();
+        PreviousDownload = null;
+        SourceFormats.Clear();
+        SelectedSourceFormat = null;
+        SubtitleChoices.Clear();
+        SelectedPlaylistCount = 0;
+
+        // The last video's own heights go away; keep the user's choice as close as the standard list allows.
+        var height = SelectedVideoQuality?.Value ?? _settings.Current.DefaultVideoMaxHeight;
+        VideoQualityOptions.Clear();
+        foreach (var q in Options.StandardVideoQualities) VideoQualityOptions.Add(q);
+        SelectedVideoQuality = Options.PickHeight(VideoQualityOptions, height);
+
+        IsAnalyzing = false;
+        RaiseModeProperties();
+        OnPropertyChanged(nameof(PlaylistSummaryText));
     }
 
     public async Task OnNavigatedToAsync(object? parameter)
@@ -524,7 +630,8 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
             var text = (await content.GetTextAsync()).Trim();
             Url = text;
-            if (SourceDetector.TryNormalizeUrl(text, out _)) await AnalyzeAsync();
+            // Through the command, so a paste during a running analysis doesn't start a second one.
+            if (SourceDetector.TryNormalizeUrl(text, out _) && AnalyzeCommand.CanExecute(null)) await AnalyzeCommand.ExecuteAsync(null);
         }
         catch (Exception ex)
         {
@@ -546,7 +653,8 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
         if (!SourceDetector.TryNormalizeUrl(Url, out var uri))
         {
-            AnalysisError = "That doesn't look like a valid link. Paste a full address such as https://www.youtube.com/watch?v=…";
+            ResetAnalysisState();
+            ShowError(AnalyzeErrorTitle, "That doesn't look like a valid link. Paste a full address such as https://www.youtube.com/watch?v=…");
             return;
         }
 
@@ -558,28 +666,25 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
         if (SourceDetector.IsProtectedStreamingService(uri.AbsoluteUri))
         {
-            AnalysisError = "This is a DRM-protected streaming service, so its audio can't be downloaded. Use the service's official offline mode instead.";
+            ResetAnalysisState();
+            ShowError(AnalyzeErrorTitle, "This is a DRM-protected streaming service, so its audio can't be downloaded. Use the service's official offline mode instead.");
             return;
         }
 
-        _analyzeCts?.Cancel();
-        _analyzeCts = new CancellationTokenSource();
-        var token = _analyzeCts.Token;
+        ResetAnalysisState();
+        // Each run owns its token source; a cancelled older run must not touch the state of the newer one.
+        var cts = new CancellationTokenSource();
+        _analyzeCts = cts;
+        var token = cts.Token;
+        _analyzedUrl = Url.Trim();
         IsAnalyzing = true;
-        AnalysisError = string.Empty;
-        Analysis = null;
-        PreviousDownload = null;
-        ClearSearch();
-        SourceFormats.Clear();
-        CancelEntryDetails();
-        PlaylistItems.Clear();
         try
         {
             var info = await Task.Run(() => _ytDlp.AnalyzeAsync(uri.AbsoluteUri, token), token);
             if (token.IsCancellationRequested) return;
             if (info.IsLive)
             {
-                AnalysisError = "Live streams can't be downloaded while they're live.";
+                ShowError(AnalyzeErrorTitle, "Live streams can't be downloaded while they're live.");
                 return;
             }
 
@@ -591,7 +696,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
             foreach (var entry in info.Entries)
             {
                 var choice = new PlaylistItemChoice(entry, index++);
-                choice.PropertyChanged += (_, _) => SelectedPlaylistCount = PlaylistItems.Count(p => p.IsSelected);
+                choice.PropertyChanged += OnPlaylistItemPropertyChanged;
                 PlaylistItems.Add(choice);
             }
 
@@ -604,23 +709,27 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         catch (OperationCanceledException)
         {
         }
+        catch (Exception) when (token.IsCancellationRequested)
+        {
+            // Stopping yt-dlp can surface as an ordinary failure; the user (or a newer run) asked for it.
+        }
         catch (DependencyMissingException ex)
         {
-            AnalysisError = ex.Message;
+            ShowError(AnalyzeErrorTitle, DescribeToolError(ex, "Analyze"));
         }
         catch (YtDlpException ex)
         {
-            AnalysisError = ex.Message;
+            ShowError(AnalyzeErrorTitle, DescribeToolError(ex, "Analyze"));
             App.GetService<IZapretAdvisor>().MaybeSuggest(ex.Message, uri.AbsoluteUri);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Analyze failed");
-            AnalysisError = "Something went wrong while analyzing the link: " + ex.Message;
+            ShowError(AnalyzeErrorTitle, "Something went wrong while analyzing the link: " + ex.Message);
         }
         finally
         {
-            IsAnalyzing = false;
+            if (ReferenceEquals(cts, _analyzeCts)) IsAnalyzing = false;
         }
     }
 
@@ -628,15 +737,45 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     private void CancelAnalyze()
     {
         _analyzeCts?.Cancel();
+        _analyzeCts = null;
         IsAnalyzing = false;
         AnalyzingText = AnalyzingLinkText;
     }
 
-    /// <summary>A Spotify link typed or pasted into the box starts downloading right away.</summary>
+    /// <summary>Esc on the page: stop a running analysis or search, otherwise clear what's shown. False when there was nothing to do.</summary>
+    public bool HandleEscape()
+    {
+        if (IsAnalyzing)
+        {
+            CancelAnalyze();
+            return true;
+        }
+
+        if (IsSearching)
+        {
+            ClearSearch();
+            return true;
+        }
+
+        if (HasAnalysis || HasSearchResults || AnalysisError.Length > 0)
+        {
+            ClearAnalysis();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>A link pasted into the box is analyzed right away (a Spotify link starts downloading), unless something is already running.</summary>
     public void OnUrlPasted()
     {
-        if (IsSpotifyUrl && AnalyzeCommand.CanExecute(null)) AnalyzeCommand.Execute(null);
+        if (!AnalyzeCommand.CanExecute(null) || IsSearchQuery) return;
+        var text = Url.Trim();
+        var isWebLink = Uri.TryCreate(text, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && uri.Host.Contains('.');
+        if (IsSpotifyUrl || isWebLink) AnalyzeCommand.Execute(null);
     }
+
+    private const string SpotifyErrorTitle = "Couldn't download from Spotify";
 
     /// <summary>
     /// Spotify song, album, playlist or artist link: import it as a playlist (an artist gives their top songs), link songs that are already on disk and queue the rest
@@ -675,18 +814,12 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
             NumberPlaylistFiles,
             DownloadInOrder);
 
-        _analyzeCts?.Cancel();
-        _analyzeCts = new CancellationTokenSource();
-        var token = _analyzeCts.Token;
+        ResetAnalysisState();
+        var cts = new CancellationTokenSource();
+        _analyzeCts = cts;
+        var token = cts.Token;
         IsAnalyzing = true;
         AnalyzingText = "Loading from Spotify…";
-        AnalysisError = string.Empty;
-        Analysis = null;
-        PreviousDownload = null;
-        ClearSearch();
-        SourceFormats.Clear();
-        CancelEntryDetails();
-        PlaylistItems.Clear();
         try
         {
             var progress = new Progress<string>(s =>
@@ -710,31 +843,35 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
             if (r.Failed.Count > 0)
                 parts.Add($"{r.Failed.Count} couldn't be searched (check your connection or zapret) — paste the link again to retry them");
+            if (r.Unavailable > 0)
+                parts.Add($"{r.Unavailable} unavailable on Spotify skipped (local files, episodes or removed songs)");
+            if (r.Missing > 0)
+                parts.Add($"Spotify returned {r.Missing} fewer songs than the playlist has — paste the link again to load the rest");
 
             var title = $"\"{r.Playlist.Name}\"";
-            if (r.Queued == 0 && r.NotFound.Count == 0 && r.Failed.Count == 0)
+            if (r.Queued == 0 && r.NotFound.Count == 0 && r.Failed.Count == 0 && r.Missing == 0)
                 _notifications.ShowInfo(title, $"Nothing new to download: {string.Join(" · ", parts)}.");
             else if (r.Queued == 0)
                 _notifications.ShowWarning(title, string.Join(" · ", parts) + ".");
             else
                 _notifications.ShowSuccess(title, string.Join(" · ", parts) + ".");
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException || token.IsCancellationRequested)
         {
             _notifications.ShowInfo("Stopped", "Songs found so far stay in the download queue.");
         }
         catch (SpotifyException ex)
         {
-            AnalysisError = ex.Message;
+            ShowError(SpotifyErrorTitle, ex.Message);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Spotify download failed");
-            AnalysisError = "Something went wrong while downloading from Spotify: " + ex.Message;
+            ShowError(SpotifyErrorTitle, "Something went wrong while downloading from Spotify: " + ex.Message);
         }
         finally
         {
-            if (!token.IsCancellationRequested)
+            if (ReferenceEquals(cts, _analyzeCts))
             {
                 IsAnalyzing = false;
                 AnalyzingText = AnalyzingLinkText;
@@ -787,9 +924,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
                         {
                             item.Info = full;
                             if (ReferenceEquals(item, PlaylistItems.FirstOrDefault())) UpdatePreview();
-                            if (Analysis?.ThumbnailUrl is null) OnPropertyChanged(nameof(AnalysisThumbnail));
-                            OnPropertyChanged(nameof(AnalysisTitle));
-                            OnPropertyChanged(nameof(AnalysisSubtitle));
+                            ScheduleHeaderRefresh();
                         }
 
                         item.IsLoadingDetails = false;
@@ -802,18 +937,33 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         });
     }
 
+    /// <summary>
+    /// Re-reads the card header (title, artist, artwork, item count and total length) at most every ~300 ms while
+    /// rows fill in, instead of once per row: the title is rebuilt from all rows, which is costly on long playlists.
+    /// </summary>
+    private void ScheduleHeaderRefresh()
+    {
+        if (_headerRefreshPending) return;
+        _headerRefreshPending = true;
+        _ = Task.Delay(300).ContinueWith(_ => _dispatcher.Post(() =>
+        {
+            _headerRefreshPending = false;
+            if (Analysis is null) return;
+            OnPropertyChanged(nameof(AnalysisTitle));
+            OnPropertyChanged(nameof(AnalysisSubtitle));
+            OnPropertyChanged(nameof(AnalysisThumbnail));
+            OnPropertyChanged(nameof(PlaylistSummaryText));
+        }), TaskScheduler.Default);
+    }
+
+    /// <summary>Stops a running analysis or search and empties the card and the link box.</summary>
     [RelayCommand]
     private void ClearAnalysis()
     {
-        Analysis = null;
-        AnalysisError = string.Empty;
-        PreviousDownload = null;
+        ResetAnalysisState();
+        AnalysisErrorTitle = AnalyzeErrorTitle;
         Url = string.Empty;
-        SourceFormats.Clear();
-        CancelEntryDetails();
-        PlaylistItems.Clear();
-        SubtitleChoices.Clear();
-        RaiseModeProperties();
+        FocusUrlRequested?.Invoke(this, EventArgs.Empty);
     }
 
     [RelayCommand]
@@ -867,13 +1017,20 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         {
             try
             {
-                await _queue.EnqueueAsync(CreateRequest(item.Info, item.Info.Title, item.Info.DisplayArtist, sequenceKey));
+                await _queue.EnqueueAsync(CreateRequest(item.Info, item.Info.Title, item.Info.DisplayArtist, sequenceKey, item.Thumbnail));
                 added++;
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
             {
                 _logger.LogWarning(ex, "Skipping playlist entry {Url}", item.Info.Url);
             }
+        }
+
+        if (added == 0)
+        {
+            // Keep the card so the user can fix the options and try again.
+            _notifications.ShowWarning("Nothing was added", $"None of the {Format.Count(selected.Count, "selected item")} could be queued. Check the folder and file name, then try again.");
+            return;
         }
 
         _notifications.ShowSuccess("Added to downloads", $"{Format.Count(added, "item")} queued from \"{AnalysisTitle}\".");
@@ -883,7 +1040,17 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     [RelayCommand]
     private void SelectAll(bool select)
     {
-        foreach (var p in PlaylistItems) p.IsSelected = select;
+        _bulkSelecting = true;
+        try
+        {
+            foreach (var p in PlaylistItems) p.IsSelected = select;
+        }
+        finally
+        {
+            _bulkSelecting = false;
+        }
+
+        SelectedPlaylistCount = select ? PlaylistItems.Count : 0;
     }
 
     [RelayCommand]

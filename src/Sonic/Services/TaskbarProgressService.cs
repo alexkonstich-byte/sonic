@@ -26,7 +26,26 @@ public sealed class TaskbarProgressService(DownloadsStore downloads, IWindowServ
         _timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(700);
         _timer.Tick += (_, _) => Update();
-        _timer.Start();
+        // Tick only while something is downloading; idle Sonic doesn't wake up every 700 ms.
+        downloads.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DownloadsStore.ActiveCount)) SyncTimer();
+        };
+        SyncTimer();
+    }
+
+    private void SyncTimer()
+    {
+        if (_timer is null) return;
+        if (downloads.ActiveCount > 0)
+        {
+            if (!_timer.IsRunning) _timer.Start();
+        }
+        else if (_timer.IsRunning)
+        {
+            _timer.Stop();
+            Update(); // clear the progress bar
+        }
     }
 
     private void Update()

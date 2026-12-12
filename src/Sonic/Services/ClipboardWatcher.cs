@@ -36,7 +36,11 @@ public sealed class ClipboardWatcher(
         SourcePlatform.SoundCloud, SourcePlatform.Bandcamp, SourcePlatform.Vimeo,
     ];
 
+    /// <summary>The same link copied again after this long is offered again.</summary>
+    private static readonly TimeSpan OfferMemory = TimeSpan.FromMinutes(10);
+
     private string? _lastOffered;
+    private DateTime _lastOfferedAt;
     private string? _ignore;
     private DateTime _lastChange;
 
@@ -76,8 +80,9 @@ public sealed class ClipboardWatcher(
 
         if (!SourceDetector.TryNormalizeUrl(text, out var uri) || !text.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
         var url = uri.AbsoluteUri;
-        if (url == _lastOffered || !Offered.Contains(SourceDetector.Detect(url))) return;
+        if ((url == _lastOffered && DateTime.UtcNow - _lastOfferedAt < OfferMemory) || !Offered.Contains(SourceDetector.Detect(url))) return;
         _lastOffered = url;
+        _lastOfferedAt = DateTime.UtcNow;
         var site = SourceDetector.GetDisplayName(SourceDetector.Detect(url));
         logger.LogInformation("Offering copied {Site} link ({Mode})", site, windows.IsForeground ? "in-app" : "toast");
 

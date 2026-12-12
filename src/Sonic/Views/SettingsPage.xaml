@@ -497,7 +497,10 @@
                             </StackPanel>
                         </toolkit:SettingsCard>
                         <toolkit:SettingsCard Description="{x:Bind ViewModel.ReachabilityText, Mode=OneWay, FallbackValue='Tests youtube.com and the video servers (googlevideo.com).'}" Header="Check YouTube">
-                            <Button AutomationProperties.Name="Check YouTube" Command="{x:Bind ViewModel.CheckYouTubeCommand}" Content="Check" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.IsCheckingYouTube, Mode=OneWay}" />
+                                <Button AutomationProperties.Name="Check YouTube" Command="{x:Bind ViewModel.CheckYouTubeCommand}" Content="Check" />
+                            </StackPanel>
                         </toolkit:SettingsCard>
                         <toolkit:SettingsCard Description="Only when the internet works but YouTube doesn't. Nothing is downloaded while YouTube is reachable." Header="Download zapret automatically if YouTube is blocked">
                             <ToggleSwitch IsOn="{x:Bind ViewModel.ZapretAutoInstall, Mode=TwoWay}" />
@@ -639,6 +642,11 @@
                                     <ProgressRing Width="16" Height="16" IsActive="{x:Bind ViewModel.Liked.IsBusy, Mode=OneWay}" />
                                 </StackPanel>
                                 <controls:SaveToPicker DefaultFolder="{x:Bind ViewModel.LikedDefaultFolder}" Folder="{x:Bind ViewModel.LikedFolder, Mode=TwoWay}" RecentFolders="{x:Bind ViewModel.LikedRecentFolders}" />
+                                <TextBlock
+                                    Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                    Text="{x:Bind ViewModel.LikedFolderError, Mode=OneWay}"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind helpers:Bind.VisibleIfText(ViewModel.LikedFolderError), Mode=OneWay}" />
                                 <TextBlock Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap">
                                     Songs already in this folder or downloaded before are linked, not downloaded again. They appear in the Liked Songs playlist; downloads use your default audio format and follow pause and game mode.
                                 </TextBlock>
@@ -698,7 +706,14 @@
                             <ToggleSwitch AutomationProperties.Name="Check for updates automatically" IsOn="{x:Bind ViewModel.AutoCheckUpdates, Mode=TwoWay}" />
                         </toolkit:SettingsCard>
                         <toolkit:SettingsCard HorizontalContentAlignment="Stretch" ContentAlignment="Vertical" Description="Leave empty to use the source this version was published to." Header="Update source">
-                            <TextBox AutomationProperties.Name="Update source" PlaceholderText="{x:Bind ViewModel.UpdateFeedPlaceholder}" Text="{x:Bind ViewModel.UpdateFeed, Mode=TwoWay}" />
+                            <StackPanel Spacing="4">
+                                <TextBox AutomationProperties.Name="Update source" PlaceholderText="{x:Bind ViewModel.UpdateFeedPlaceholder}" Text="{x:Bind ViewModel.UpdateFeed, Mode=TwoWay}" />
+                                <TextBlock
+                                    Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                    Text="{x:Bind ViewModel.UpdateFeedError, Mode=OneWay}"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind helpers:Bind.VisibleIfText(ViewModel.UpdateFeedError), Mode=OneWay}" />
+                            </StackPanel>
                         </toolkit:SettingsCard>
                         <toolkit:SettingsCard HorizontalContentAlignment="Left" ContentAlignment="Left">
                             <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap">

@@ -36,10 +36,11 @@ public sealed class DownloadRepository(IDbContextFactory<SonicDbContext> factory
 
     public async Task UpsertAsync(DownloadItem item, CancellationToken cancellationToken = default)
     {
-        var copy = Clone(item);
         await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // Snapshot inside the gate, so a newer state can't be overwritten by an older one written after it.
+            var copy = Clone(item);
             await using var db = await factory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
             var existing = await db.Downloads.FirstOrDefaultAsync(d => d.Id == item.Id, cancellationToken).ConfigureAwait(false);
             if (existing is null)
@@ -97,6 +98,7 @@ public sealed class DownloadRepository(IDbContextFactory<SonicDbContext> factory
             OutputDirectory = item.OutputDirectory,
             FilenameTemplate = item.FilenameTemplate,
             PlaylistEntryId = item.PlaylistEntryId,
+            SequenceKey = item.SequenceKey,
             Status = item.Status,
             Progress = item.Progress,
             TotalBytes = item.TotalBytes,
@@ -122,6 +124,10 @@ public sealed class DownloadRepository(IDbContextFactory<SonicDbContext> factory
                 Year = h.Year,
                 Genre = h.Genre,
                 ArtworkUrl = h.ArtworkUrl,
+                DiscNumber = h.DiscNumber,
+                PlaylistName = h.PlaylistName,
+                PlaylistPosition = h.PlaylistPosition,
+                PlaylistId = h.PlaylistId,
             };
         }
 

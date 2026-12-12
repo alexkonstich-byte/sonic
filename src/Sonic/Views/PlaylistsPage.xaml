@@ -82,10 +82,38 @@
                                 <TextBlock FontSize="11" Text="Spotify import" />
                             </Border>
                         </Grid>
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource ItemTitleTextStyle}" Text="{x:Bind Name}" ToolTipService.ToolTip="{x:Bind Name}" />
-                            <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Details}" />
-                        </StackPanel>
+                        <Grid ColumnSpacing="4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource ItemTitleTextStyle}" Text="{x:Bind Name}" ToolTipService.ToolTip="{x:Bind Name}" />
+                                <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Details}" />
+                            </StackPanel>
+                            <Button
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="Playlist options"
+                                Style="{StaticResource IconButtonStyle}"
+                                ToolTipService.ToolTip="More options">
+                                <FontIcon FontSize="14" Glyph="&#xE712;" />
+                                <Button.Flyout>
+                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                        <MenuFlyoutItem Click="OnRenameClick" Text="Rename">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE8AC;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Click="OnDeleteClick" Text="Delete">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE74D;" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                        </Grid>
                     </StackPanel>
                 </DataTemplate>
             </GridView.ItemTemplate>

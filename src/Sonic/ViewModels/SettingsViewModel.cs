@@ -156,7 +156,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         VideoFilenamePreview = VideoFilenameTemplateError.Length == 0
             ? FileNameHelper.ExpandVideoTemplate(value, "Big Buck Bunny", "Blender", "aqz-KE-bpKQ", "20140110", 1080) + ".mp4"
             : string.Empty;
-        if (VideoFilenameTemplateError.Length == 0) Save(s => s.VideoFilenameTemplate = value.Trim());
+        if (VideoFilenameTemplateError.Length == 0) SaveDebounced(nameof(VideoFilenameTemplate), s => s.VideoFilenameTemplate = value.Trim());
     }
 
     partial void OnSelectedVideoContainerChanged(Option<VideoContainer> value) { if (value is not null) Save(s => s.DefaultVideoContainer = value.Value); }
@@ -164,7 +164,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     partial void OnSelectedVideoCodecChanged(Option<VideoCodecPreference> value) { if (value is not null) Save(s => s.DefaultVideoCodec = value.Value); }
     partial void OnSelectedSubtitleModeChanged(Option<SubtitleMode> value) { if (value is not null) Save(s => s.DefaultSubtitleMode = value.Value); }
     partial void OnSelectedSubtitleFormatChanged(Option<SubtitleFormat> value) { if (value is not null) Save(s => s.DefaultSubtitleFormat = value.Value); }
-    partial void OnSubtitleLanguagesChanged(string value) => Save(s => s.DefaultSubtitleLanguages = value);
+    partial void OnSubtitleLanguagesChanged(string value) => SaveDebounced(nameof(SubtitleLanguages), s => s.DefaultSubtitleLanguages = value);
     partial void OnIncludeAutoSubtitlesChanged(bool value) => Save(s => s.IncludeAutoSubtitles = value);
     partial void OnEmbedVideoThumbnailChanged(bool value) => Save(s => s.EmbedVideoThumbnail = value);
     partial void OnEmbedVideoChaptersChanged(bool value) => Save(s => s.EmbedVideoChapters = value);
@@ -182,7 +182,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     partial void OnProxyUrlChanged(string value)
     {
         ProxyError = NetworkOptions.ValidateProxy(value) ?? string.Empty;
-        if (ProxyError.Length == 0) Save(s => s.ProxyUrl = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+        if (ProxyError.Length == 0) SaveDebounced(nameof(ProxyUrl), s => s.ProxyUrl = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
     }
 
     // SponsorBlock
@@ -277,7 +277,28 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     public string UpdateFeedPlaceholder => UpdateService.BuiltInFeed ?? "Folder, web address or https://github.com/owner/repo";
 
     partial void OnAutoCheckUpdatesChanged(bool value) => Save(s => s.AutoCheckUpdates = value);
-    partial void OnUpdateFeedChanged(string value) => Save(s => s.UpdateFeed = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+    [ObservableProperty] private string _updateFeedError = string.Empty;
+
+    partial void OnUpdateFeedChanged(string value)
+    {
+        UpdateFeedError = ValidateUpdateFeed(value) ?? string.Empty;
+        if (UpdateFeedError.Length == 0) SaveDebounced(nameof(UpdateFeed), s => s.UpdateFeed = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+    }
+
+    /// <summary>An update source is a web address (http/https) or a local or network folder.</summary>
+    private static string? ValidateUpdateFeed(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var v = value.Trim();
+        if (Uri.TryCreate(v, UriKind.Absolute, out var uri))
+        {
+            if (uri.Scheme is "http" or "https") return null;
+            if (uri.IsFile || uri.IsUnc) return Path.IsPathFullyQualified(v) ? null : "Enter a full folder path.";
+            return "Use a web address starting with https:// or a folder path.";
+        }
+
+        return Path.IsPathFullyQualified(v) ? null : "Use a web address starting with https:// or a full folder path.";
+    }
 
     public ShareIntegrationService Share { get; } = App.GetService<ShareIntegrationService>();
 
@@ -306,10 +327,14 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
 
     partial void OnLikedModeIndexChanged(int value) => Save(s => s.SpotifyLikedSyncFrom = value == 1 ? null : s.SpotifyLikedSyncFrom ?? DateTime.UtcNow);
 
+    [ObservableProperty] private string _likedFolderError = string.Empty;
+
     partial void OnLikedFolderChanged(string value)
     {
-        if (Sonic.Core.Helpers.FileNameHelper.ValidateDirectory(value) is not null) return;
-        Save(s => s.SpotifyLikedSyncFolder = string.IsNullOrWhiteSpace(value) || string.Equals(value.Trim(), s.DownloadDirectory, StringComparison.OrdinalIgnoreCase) ? null : value.Trim());
+        // Empty means "the default download folder"; anything else must be a usable folder path.
+        LikedFolderError = string.IsNullOrWhiteSpace(value) ? string.Empty : Sonic.Core.Helpers.FileNameHelper.ValidateDirectory(value) ?? string.Empty;
+        if (LikedFolderError.Length > 0) return;
+        SaveDebounced(nameof(LikedFolder), s => s.SpotifyLikedSyncFolder = string.IsNullOrWhiteSpace(value) || string.Equals(value.Trim(), s.DownloadDirectory, StringComparison.OrdinalIgnoreCase) ? null : value.Trim());
     }
 
     [RelayCommand]
@@ -332,7 +357,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     partial void OnDiscordClientIdChanged(string value)
     {
         OnPropertyChanged(nameof(DiscordIdError));
-        if (DiscordIdError.Length == 0) Save(s => s.DiscordClientId = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+        if (DiscordIdError.Length == 0) SaveDebounced(nameof(DiscordClientId), s => s.DiscordClientId = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
     }
 
     [RelayCommand]
@@ -516,10 +541,32 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     [RelayCommand]
     private async Task CheckYouTubeAsync()
     {
+        if (IsCheckingYouTube) return;
+        IsCheckingYouTube = true;
         ReachabilityText = "Checking…";
-        var result = await _zapret.CheckYouTubeAsync();
-        ReachabilityText = (result.AllGood ? "✓ YouTube is reachable. " : "✗ YouTube looks blocked or throttled. ") + result.Details;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            // WaitAsync is a backstop in case the check ignores the token.
+            var result = await Task.Run(() => _zapret.CheckYouTubeAsync(timeout.Token)).WaitAsync(TimeSpan.FromSeconds(50));
+            ReachabilityText = (result.AllGood ? "✓ YouTube is reachable. " : "✗ YouTube looks blocked or throttled. ") + result.Details;
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            ReachabilityText = "✗ The check took too long. YouTube may be blocked or your connection is slow.";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "YouTube reachability check failed");
+            ReachabilityText = "✗ The check couldn't run. Check your internet connection and try again.";
+        }
+        finally
+        {
+            IsCheckingYouTube = false;
+        }
     }
+
+    [ObservableProperty] private bool _isCheckingYouTube;
 
     private void SetZapretMessage(string message, bool isError)
     {
@@ -809,6 +856,29 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         _ = SaveAsync(update);
     }
 
+    private readonly Dictionary<string, CancellationTokenSource> _pendingTextSaves = [];
+
+    /// <summary>
+    /// Saves a text field ~500 ms after the user stops typing, so a key press doesn't write settings (and fire
+    /// Changed: registry writes, hotkey re-registration…) every time. The latest value per field wins.
+    /// </summary>
+    private void SaveDebounced(string field, Action<AppSettings> update)
+    {
+        if (_loading) return;
+        if (_pendingTextSaves.Remove(field, out var previous)) previous.Cancel();
+        var cts = new CancellationTokenSource();
+        _pendingTextSaves[field] = cts;
+        _ = Task.Delay(500, cts.Token).ContinueWith(t =>
+        {
+            if (t.IsCanceled) return;
+            _dispatcher.Post(() =>
+            {
+                if (_pendingTextSaves.TryGetValue(field, out var current) && ReferenceEquals(current, cts)) _pendingTextSaves.Remove(field);
+                _ = SaveAsync(update);
+            });
+        }, TaskScheduler.Default);
+    }
+
     private async Task SaveAsync(Action<AppSettings> update)
     {
         try
@@ -855,7 +925,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     {
         FilenameTemplateError = FileNameHelper.ValidateTemplate(value) ?? string.Empty;
         UpdateFilenamePreview();
-        if (FilenameTemplateError.Length == 0) Save(s => s.FilenameTemplate = value.Trim());
+        if (FilenameTemplateError.Length == 0) SaveDebounced(nameof(FilenameTemplate), s => s.FilenameTemplate = value.Trim());
     }
 
     private void UpdateFilenamePreview()
@@ -964,11 +1034,22 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     [RelayCommand]
     private async Task CheckToolsAsync()
     {
+        if (IsCheckingTools) return;
         IsCheckingTools = true;
         try
         {
             await _dependencies.RefreshAsync(checkForUpdates: true);
             BuildDiagnostics();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or TimeoutException)
+        {
+            _logger.LogWarning(ex, "Checking tools failed");
+            _notifications.ShowError("Couldn't check for tool updates", "The update server couldn't be reached. Check your internet connection (or VPN/zapret) and try again.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Checking tools failed");
+            _notifications.ShowError("Couldn't check the tools", "Something went wrong while checking yt-dlp and FFmpeg. Details are in the log (Settings › Advanced › Open logs).");
         }
         finally
         {

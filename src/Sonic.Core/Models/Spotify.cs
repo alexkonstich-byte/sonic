@@ -31,6 +31,9 @@ public sealed class SpotifyCollection
     public IReadOnlyList<SpotifyTrack> Tracks { get; init; } = [];
     /// <summary>Items Spotify returned that could not be imported (local files, episodes, removed tracks).</summary>
     public int SkippedItems { get; init; }
+    /// <summary>Song count Spotify reported for the playlist; more than <see cref="Tracks"/> + skipped means pages were lost.</summary>
+    public int? ReportedTotal { get; init; }
+    public int MissingItems => ReportedTotal is { } t ? Math.Max(0, t - Tracks.Count - SkippedItems) : 0;
 }
 
 public sealed class SpotifyTrack

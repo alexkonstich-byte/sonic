@@ -76,7 +76,7 @@
                 </AppBarButton.Icon>
             </AppBarButton>
             <AppBarSeparator />
-            <AppBarButton Command="{x:Bind ViewModel.ClearFinishedCommand}" IsEnabled="{x:Bind helpers:Bind.IsPositive(ViewModel.Store.FinishedCount), Mode=OneWay}" Label="Clear finished">
+            <AppBarButton Command="{x:Bind ViewModel.ClearFinishedCommand}" IsEnabled="{x:Bind helpers:Bind.IsPositive(ViewModel.Store.FinishedCount), Mode=OneWay}" Label="Clear all finished" ToolTipService.ToolTip="Remove completed, failed and canceled downloads from this list. They stay in History.">
                 <AppBarButton.Icon>
                     <FontIcon Glyph="&#xE894;" />
                 </AppBarButton.Icon>
@@ -111,12 +111,11 @@
             <ListView.ItemContainerTransitions>
                 <TransitionCollection>
                     <AddDeleteThemeTransition />
-                    <RepositionThemeTransition />
                 </TransitionCollection>
             </ListView.ItemContainerTransitions>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="vm:DownloadItemViewModel">
-                    <controls:DownloadItemView Item="{x:Bind}" />
+                    <controls:DownloadItemView MaxWidth="1600" HorizontalAlignment="Stretch" Item="{x:Bind}" />
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>

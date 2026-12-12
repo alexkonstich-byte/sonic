@@ -62,10 +62,85 @@ public sealed partial class MainWindow : Window
             presenter.PreferredMinimumHeight = (int)(520 * scale);
         }
 
-        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        var width = Math.Min((int)(1320 * scale), (int)(area.Width * 0.9));
-        var height = Math.Min((int)(860 * scale), (int)(area.Height * 0.9));
-        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
+        var saved = LoadPlacement();
+        if (saved is { Width: > 0, Height: > 0 })
+        {
+            // Restore the last size and position, kept inside the monitor it was on (or the nearest one now).
+            var rect = new Windows.Graphics.RectInt32(saved.X, saved.Y, saved.Width, saved.Height);
+            var work = DisplayArea.GetFromRect(rect, DisplayAreaFallback.Nearest).WorkArea;
+            var w = Math.Clamp(saved.Width, Math.Min((int)(720 * scale), work.Width), work.Width);
+            var h = Math.Clamp(saved.Height, Math.Min((int)(520 * scale), work.Height), work.Height);
+            var x = Math.Clamp(saved.X, work.X, work.X + work.Width - w);
+            var y = Math.Clamp(saved.Y, work.Y, work.Y + work.Height - h);
+            _normalBounds = new Windows.Graphics.RectInt32(x, y, w, h);
+            AppWindow.MoveAndResize(_normalBounds.Value);
+            _restoreMaximized = saved.Maximized;
+        }
+        else
+        {
+            var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+            var width = Math.Min((int)(1320 * scale), (int)(area.Width * 0.9));
+            var height = Math.Min((int)(860 * scale), (int)(area.Height * 0.9));
+            _normalBounds = new Windows.Graphics.RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height);
+            AppWindow.MoveAndResize(_normalBounds.Value);
+        }
+
+        AppWindow.Changed += OnAppWindowChanged;
+        Activated += OnFirstActivated;
+    }
+
+    // ---------------- Window placement (kept in window.json in the app data folder) ----------------
+
+    private sealed record WindowPlacement(int X, int Y, int Width, int Height, bool Maximized);
+
+    private Windows.Graphics.RectInt32? _normalBounds;
+    private bool _restoreMaximized;
+
+    private static string PlacementPath => Path.Combine(App.GetService<IAppPaths>().DataDirectory, "window.json");
+
+    private void OnFirstActivated(object sender, WindowActivatedEventArgs args)
+    {
+        Activated -= OnFirstActivated;
+        if (_restoreMaximized && AppWindow.Presenter is OverlappedPresenter p) p.Maximize();
+    }
+
+    /// <summary>Remembers the restored (not maximized/minimized) bounds, so a maximized window reopens at its normal size.</summary>
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (!args.DidPositionChange && !args.DidSizeChange) return;
+        if (sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored } && sender.IsVisible)
+            _normalBounds = new Windows.Graphics.RectInt32(sender.Position.X, sender.Position.Y, sender.Size.Width, sender.Size.Height);
+    }
+
+    private WindowPlacement? LoadPlacement()
+    {
+        try
+        {
+            var path = PlacementPath;
+            return File.Exists(path) ? System.Text.Json.JsonSerializer.Deserialize<WindowPlacement>(File.ReadAllText(path)) : null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Couldn't read the saved window placement");
+            return null;
+        }
+    }
+
+    private void SavePlacement()
+    {
+        try
+        {
+            if (_normalBounds is not { } b) return;
+            var maximized = AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
+            var placement = new WindowPlacement(b.X, b.Y, b.Width, b.Height, maximized);
+            var path = PlacementPath;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(placement));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Couldn't save the window placement");
+        }
     }
 
     private void OnNavigationSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -111,11 +186,19 @@ public sealed partial class MainWindow : Window
     {
         if (_closeConfirmed) return;
         args.Cancel = true;
+        SavePlacement();
 
         // "Close to tray": keep running (downloads continue) unless Exit was chosen in the tray menu.
         var windows = App.GetService<IWindowService>();
         if (_settings.Current.MinimizeToTray && !windows.ExitRequested)
         {
+            // Without a tray icon a hidden window could never be brought back: minimize instead.
+            if (!App.GetService<ITrayService>().IsIconVisible)
+            {
+                if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.Minimize();
+                return;
+            }
+
             AppWindow.Hide();
             if (!_trayHintShown)
             {

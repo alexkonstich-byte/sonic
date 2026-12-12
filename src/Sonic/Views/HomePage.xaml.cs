@@ -36,8 +36,18 @@ public sealed partial class HomePage : Page
             ViewModel.PasteCommand.Execute(null);
         };
         KeyboardAccelerators.Add(paste);
+
+        // Esc stops a running analysis or search, otherwise clears the card; left alone when there's nothing to clear.
+        var escape = new KeyboardAccelerator { Key = VirtualKey.Escape };
+        escape.Invoked += (_, args) => args.Handled = ViewModel.HandleEscape();
+        KeyboardAccelerators.Add(escape);
         KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+
+        // After Clear / Download / Quick download the next link can be pasted straight away.
+        ViewModel.FocusUrlRequested += (_, _) => UrlBox.Focus(FocusState.Programmatic);
     }
+
+    private void OnErrorClosed(InfoBar sender, InfoBarClosedEventArgs args) => ViewModel.AnalysisError = string.Empty;
 
     private static T? TagOf<T>(object sender) where T : class => (sender as FrameworkElement)?.Tag as T;
 
@@ -46,19 +56,20 @@ public sealed partial class HomePage : Page
         if (TagOf<SearchResultItem>(sender) is { } item) ViewModel.PreviewResultCommand.Execute(item);
     }
 
+    // CanExecute is false while the same command is still running, so double clicks don't queue twice.
     private void OnResultAudioClick(object sender, RoutedEventArgs e)
     {
-        if (TagOf<SearchResultItem>(sender) is { } item) ViewModel.DownloadResultAudioCommand.Execute(item);
+        if (TagOf<SearchResultItem>(sender) is { } item && ViewModel.DownloadResultAudioCommand.CanExecute(item)) ViewModel.DownloadResultAudioCommand.Execute(item);
     }
 
     private void OnResultVideoClick(object sender, RoutedEventArgs e)
     {
-        if (TagOf<SearchResultItem>(sender) is { } item) ViewModel.DownloadResultVideoCommand.Execute(item);
+        if (TagOf<SearchResultItem>(sender) is { } item && ViewModel.DownloadResultVideoCommand.CanExecute(item)) ViewModel.DownloadResultVideoCommand.Execute(item);
     }
 
     private void OnResultOpenClick(object sender, RoutedEventArgs e)
     {
-        if (TagOf<SearchResultItem>(sender) is { } item) ViewModel.OpenSearchResultCommand.Execute(item);
+        if (TagOf<SearchResultItem>(sender) is { } item && ViewModel.OpenSearchResultCommand.CanExecute(item)) ViewModel.OpenSearchResultCommand.Execute(item);
     }
 
     private void OnPreviewItemClick(object sender, RoutedEventArgs e)
@@ -128,7 +139,7 @@ public sealed partial class HomePage : Page
 
     private void OnUrlPaste(object sender, TextControlPasteEventArgs e)
     {
-        // Runs after the pasted text reaches the view model; a pasted Spotify link starts downloading.
+        // Runs after the pasted text reaches the view model; a pasted link is analyzed (a Spotify link starts downloading).
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ViewModel.OnUrlPasted);
     }
 
@@ -139,7 +150,7 @@ public sealed partial class HomePage : Page
         var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         if (ctrl && ViewModel.CanQuickDownload)
         {
-            ViewModel.QuickDownloadCommand.Execute(null);
+            if (ViewModel.QuickDownloadCommand.CanExecute(null)) ViewModel.QuickDownloadCommand.Execute(null);
             return;
         }
 

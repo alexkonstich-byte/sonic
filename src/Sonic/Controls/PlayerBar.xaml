@@ -84,6 +84,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock VerticalAlignment="Center" Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Player.PositionText, Mode=OneWay}" TextAlignment="Right" />
                     <Slider
+                        x:Name="SeekSlider"
                         Grid.Column="1"
                         VerticalAlignment="Center"
                         AutomationProperties.Name="Seek"
@@ -91,7 +92,8 @@
                         Maximum="{x:Bind Player.Duration, Mode=OneWay}"
                         Minimum="0"
                         StepFrequency="1"
-                        Value="{x:Bind Player.Position, Mode=TwoWay}" />
+                        ValueChanged="OnSeekValueChanged"
+                        Value="{x:Bind Player.Position, Mode=OneWay}" />
                     <TextBlock Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Player.DurationText, Mode=OneWay}" />
                 </Grid>
             </StackPanel>

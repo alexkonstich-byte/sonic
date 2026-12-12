@@ -80,6 +80,9 @@ public sealed class MetadataService : IMetadataService
         if (overwriteAll || metadata.Year is not null) tag.Year = metadata.Year ?? 0;
         if (overwriteAll || metadata.Genre is not null) tag.Genres = Split(metadata.Genre);
         if (overwriteAll || metadata.Comment is not null) tag.Comment = Nullify(metadata.Comment);
+        if (metadata.DiscNumber is > 0) tag.Disc = metadata.DiscNumber.Value;
+        if (metadata.Grouping is not null) tag.Grouping = Nullify(metadata.Grouping);
+        if (metadata.PlaylistPosition is > 0) WriteCustom(file, "PLAYLIST_POSITION", metadata.PlaylistPosition.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         if (metadata.Artwork is { Length: > 0 } art)
         {
@@ -100,6 +103,17 @@ public sealed class MetadataService : IMetadataService
 
         file.Save();
         _logger.LogDebug("Wrote tags to {Path}", path);
+    }
+
+    /// <summary>A free-form text tag (ID3 TXXX, Vorbis comment, iTunes "----" atom).</summary>
+    private static void WriteCustom(TagLib.File file, string name, string value)
+    {
+        if (file.GetTag(TagTypes.Id3v2, false) is TagLib.Id3v2.Tag id3)
+            TagLib.Id3v2.UserTextInformationFrame.Get(id3, name, true).Text = [value];
+        if (file.GetTag(TagTypes.Xiph, false) is TagLib.Ogg.XiphComment xiph)
+            xiph.SetField(name, value);
+        if (file.GetTag(TagTypes.Apple, false) is TagLib.Mpeg4.AppleTag apple)
+            apple.SetDashBox("com.apple.iTunes", name, value);
     }
 
     private static string? Nullify(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();

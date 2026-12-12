@@ -74,6 +74,15 @@ public sealed class DownloadQueueService : IDownloadQueueService
         return history.FirstOrDefault(d => d.Status == DownloadStatus.Completed && SourceDetector.CanonicalKey(d.Url) == key);
     }
 
+    public async Task<IReadOnlyDictionary<string, DownloadItem>> FindPreviousDownloadsAsync(CancellationToken cancellationToken = default)
+    {
+        var history = await _repository.GetHistoryAsync(cancellationToken).ConfigureAwait(false);
+        var map = new Dictionary<string, DownloadItem>(StringComparer.Ordinal);
+        foreach (var d in history.Where(d => d.Status == DownloadStatus.Completed).OrderBy(d => d.CompletedAt ?? d.CreatedAt))
+            map[SourceDetector.CanonicalKey(d.Url)] = d;
+        return map;
+    }
+
     public async Task<int> RetryFailedAsync(Func<DownloadItem, bool> filter)
     {
         List<DownloadItem> failed;
@@ -127,18 +136,26 @@ public sealed class DownloadQueueService : IDownloadQueueService
                 // Interrupted by shutdown/crash: partial data in the temp folder lets yt-dlp continue.
                 item.Status = resume ? DownloadStatus.Queued : DownloadStatus.Paused;
                 item.Progress = 0;
+                item.Attempts = 0; // closing the app shouldn't use up retries
                 recovered.Add(item);
             }
         }
 
         lock (_lock)
         {
+            // Keep anything queued while the stored queue was loading (a link pasted right at startup).
+            var early = _items.Where(i => stored.All(s => s.Id != i.Id)).ToList();
             _items.Clear();
             _items.AddRange(stored);
+            _items.AddRange(early);
             _initialized = true;
         }
 
         foreach (var item in recovered) await PersistAsync(item).ConfigureAwait(false);
+
+        // Partial data is kept only for downloads that can still continue or be retried.
+        var keep = stored.Where(i => !i.Status.IsTerminal() || i.Status == DownloadStatus.Failed).Select(i => i.Id).ToList();
+        _ = Task.Run(() => _pipeline.DeleteOrphanWorkingData(keep), CancellationToken.None);
         if (recovered.Count > 0) _logger.LogInformation("Recovered {Count} interrupted downloads", recovered.Count);
         foreach (var item in stored) Raise(item, DownloadChangeKind.Added);
         Pump();
@@ -210,6 +227,8 @@ public sealed class DownloadQueueService : IDownloadQueueService
         }
     }
 
+    private DateTime? _scheduledPump;
+
     private void Pump()
     {
         lock (_lock)
@@ -245,10 +264,16 @@ public sealed class DownloadQueueService : IDownloadQueueService
                 Start(next);
             }
 
-            if (nextRetry is { } when)
+            // One wake-up for the earliest retry; Pump runs often and mustn't pile up timers.
+            if (nextRetry is { } when && (_scheduledPump is null || when < _scheduledPump))
             {
+                _scheduledPump = when;
                 var delay = when - now + TimeSpan.FromMilliseconds(100);
-                _ = Task.Delay(delay).ContinueWith(_ => Pump(), TaskScheduler.Default);
+                _ = Task.Delay(delay).ContinueWith(_ =>
+                {
+                    lock (_lock) _scheduledPump = null;
+                    Pump();
+                }, TaskScheduler.Default);
             }
         }
     }
@@ -315,7 +340,10 @@ public sealed class DownloadQueueService : IDownloadQueueService
             var maxRetries = _settings.Current.MaxRetries;
             if (retryable && item.Attempts <= maxRetries && !_shuttingDown)
             {
-                var delay = TimeSpan.FromSeconds(5 * item.Attempts);
+                // Rate limits and bot checks need a real pause; other errors retry quickly.
+                var throttled = message.Contains("429", StringComparison.Ordinal) || message.Contains("Too Many", StringComparison.OrdinalIgnoreCase)
+                                || message.Contains("not a bot", StringComparison.OrdinalIgnoreCase) || message.Contains("rate limit", StringComparison.OrdinalIgnoreCase);
+                var delay = throttled ? TimeSpan.FromSeconds(30 * Math.Pow(3, item.Attempts - 1)) : TimeSpan.FromSeconds(5 * item.Attempts);
                 _logger.LogWarning(ex, "Download failed (attempt {Attempt}), retrying in {Delay}s: {Url}", item.Attempts, delay.TotalSeconds, item.Url);
                 item.Status = DownloadStatus.Queued;
                 item.StageText = $"Retrying in {delay.TotalSeconds:0}s";
@@ -364,7 +392,9 @@ public sealed class DownloadQueueService : IDownloadQueueService
         DependencyMissingException d => (d.Message, null, false),
         HttpRequestException h => ("A network error occurred: " + h.Message, h.ToString(), true),
         UnauthorizedAccessException u => ("Sonic doesn't have permission to write the file. Check the download folder.", u.ToString(), false),
-        IOException io when io.HResult == unchecked((int)0x80070070) => ("The disk is full.", io.ToString(), false),
+        IOException io when io.HResult is unchecked((int)0x80070070) or unchecked((int)0x80070027) => ("The disk is full.", io.ToString(), false),
+        DirectoryNotFoundException d => ("The download folder isn't available: " + d.Message, d.ToString(), false),
+        PathTooLongException p => ("The file path is too long. Choose a shorter folder or file name template.", p.ToString(), false),
         IOException io => ("A file error occurred: " + io.Message, io.ToString(), true),
         InvalidOperationException op => (op.Message, op.ToString(), false),
         _ => ("An unexpected error occurred: " + ex.Message, ex.ToString(), false),
@@ -481,8 +511,10 @@ public sealed class DownloadQueueService : IDownloadQueueService
         {
             item.Status = DownloadStatus.Canceled;
             item.CompletedAt = DateTime.UtcNow;
-            _pipeline.DeleteWorkingData(id);
         }
+
+        // Failed items keep partial data for Retry; once removed, nothing will use it.
+        _pipeline.DeleteWorkingData(id);
 
         item.IsDismissed = true;
         lock (_lock)
@@ -515,6 +547,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
             foreach (var r in removed) _items.Remove(r);
         }
 
+        foreach (var id in ids) _pipeline.DeleteWorkingData(id);
         foreach (var r in removed) Raise(r, DownloadChangeKind.Removed);
     }
 
@@ -528,7 +561,11 @@ public sealed class DownloadQueueService : IDownloadQueueService
             foreach (var r in removed) _items.Remove(r);
         }
 
-        foreach (var r in removed) Raise(r, DownloadChangeKind.Removed);
+        foreach (var r in removed)
+        {
+            _pipeline.DeleteWorkingData(r.Id);
+            Raise(r, DownloadChangeKind.Removed);
+        }
     }
 
     public async Task ShutdownAsync()

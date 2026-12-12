@@ -42,12 +42,23 @@
                 AutomationProperties.Name="Filter by status"
                 ItemsSource="{x:Bind ViewModel.Filters}"
                 SelectedItem="{x:Bind ViewModel.SelectedFilter, Mode=TwoWay}" />
-            <Button Grid.Column="3" AutomationProperties.Name="Clear history" Command="{x:Bind ViewModel.ClearCommand}">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <FontIcon FontSize="14" Glyph="&#xE74D;" />
-                    <TextBlock Text="Clear history" />
-                </StackPanel>
-            </Button>
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8">
+                <Button AutomationProperties.Name="Refresh" Command="{x:Bind ViewModel.LoadCommand}" Style="{StaticResource IconButtonStyle}" ToolTipService.ToolTip="Refresh">
+                    <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                </Button>
+                <Button AutomationProperties.Name="Retry all failed" Command="{x:Bind ViewModel.RetryAllFailedCommand}" ToolTipService.ToolTip="Retry the failed downloads that are still in the queue">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                        <TextBlock Text="Retry all failed" />
+                    </StackPanel>
+                </Button>
+                <Button AutomationProperties.Name="Clear history" Command="{x:Bind ViewModel.ClearCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon FontSize="14" Glyph="&#xE74D;" />
+                        <TextBlock Text="Clear history" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
         </Grid>
 
         <ListView
@@ -73,7 +84,7 @@
             </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="vm:HistoryItemViewModel">
-                    <Border Style="{StaticResource ListCardBorderStyle}">
+                    <Border MaxWidth="1600" HorizontalAlignment="Stretch" Style="{StaticResource ListCardBorderStyle}">
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />

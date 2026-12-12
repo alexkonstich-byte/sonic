@@ -57,7 +57,12 @@ public sealed partial class SpotifyService(
     public async Task<SpotifyCollection> GetCollectionAsync(string urlOrUri, CancellationToken cancellationToken = default)
     {
         if (!TryParseReference(urlOrUri, out var kind, out var id))
-            throw new SpotifyException(EnterSpotifyLink);
+        {
+            // Short share links (spotify.link/…, spotify.app.link/…) redirect to the open.spotify.com address.
+            if (await ResolveShortLinkAsync(urlOrUri, cancellationToken).ConfigureAwait(false) is not { } full
+                || !TryParseReference(full, out kind, out id))
+                throw new SpotifyException(EnterSpotifyLink);
+        }
 
         return kind switch
         {
@@ -137,6 +142,33 @@ public sealed partial class SpotifyService(
         return list;
     }
 
+    internal static bool IsShortLink(string? input) =>
+        Uri.TryCreate(input?.Trim(), UriKind.Absolute, out var u)
+        && u.Host.ToLowerInvariant() is "spotify.link" or "spotify.app.link";
+
+    private async Task<string?> ResolveShortLinkAsync(string input, CancellationToken ct)
+    {
+        if (!IsShortLink(input)) return null;
+        try
+        {
+            var http = httpFactory.CreateClient(DependencyService.HttpClientName);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            using var response = await http.GetAsync(input.Trim(), HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            var final = response.RequestMessage?.RequestUri?.ToString();
+            if (final is not null && TryParseReference(final, out _, out _)) return final;
+            // Some short links land on a page that names the target in its markup instead of redirecting.
+            var html = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            var m = SpotifyRefRegex().Match(html);
+            return m.Success ? m.Value : null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogInformation(ex, "Couldn't open the short Spotify link {Url}", input);
+            return null;
+        }
+    }
+
     internal const string SignInForPlaylists =
         "Spotify now shares a playlist's songs only with signed-in users. Sign in with your Spotify account in Settings › Integrations › Spotify, then try again.";
 
@@ -154,8 +186,10 @@ public sealed partial class SpotifyService(
         var hasPage = (root.TryGetProperty("items", out page) && page.ValueKind == JsonValueKind.Object)
                       || (root.TryGetProperty("tracks", out page) && page.ValueKind == JsonValueKind.Object);
         string? next;
+        int? total = null;
         if (hasPage)
         {
+            if (page.TryGetProperty("total", out var totalEl) && totalEl.TryGetInt32(out var t)) total = t;
             next = ReadPlaylistPage(page, tracks, ref skipped);
         }
         else if (!user)
@@ -182,8 +216,15 @@ public sealed partial class SpotifyService(
                     "in Spotify, add the songs to a playlist of your own and paste that link.", ex.StatusCode);
             }
 
-            using (nextDoc) next = ReadPlaylistPage(nextDoc.RootElement, tracks, ref skipped);
+            using (nextDoc)
+            {
+                if (total is null && nextDoc.RootElement.TryGetProperty("total", out var totalEl) && totalEl.TryGetInt32(out var t)) total = t;
+                next = ReadPlaylistPage(nextDoc.RootElement, tracks, ref skipped);
+            }
         }
+
+        if (total is { } expected && tracks.Count + skipped < expected && tracks.Count < MaxItems)
+            logger.LogWarning("Spotify playlist {Id}: reported {Total} items, received {Count} (+{Skipped} skipped)", id, expected, tracks.Count, skipped);
 
         return new SpotifyCollection
         {
@@ -195,6 +236,7 @@ public sealed partial class SpotifyService(
             ExternalUrl = root.TryGetProperty("external_urls", out var ext) ? Str(ext, "spotify") : $"https://open.spotify.com/playlist/{id}",
             Tracks = tracks,
             SkippedItems = skipped,
+            ReportedTotal = total,
         };
     }
 
@@ -280,7 +322,8 @@ public sealed partial class SpotifyService(
     {
         var id = Str(el, "id");
         var name = Str(el, "name");
-        if (id is null || name is null) return null;
+        // Removed or unavailable songs come back with an empty name: nothing to search for.
+        if (id is null || string.IsNullOrWhiteSpace(name)) return null;
 
         var artists = el.TryGetProperty("artists", out var arr) && arr.ValueKind == JsonValueKind.Array
             ? arr.EnumerateArray().Select(a => Str(a, "name")).Where(n => n is not null).Cast<string>().ToList()
@@ -315,7 +358,10 @@ public sealed partial class SpotifyService(
         };
     }
 
-    private async Task<JsonDocument> GetJsonAsync(string relativeOrAbsoluteUrl, CancellationToken ct, bool retried = false, bool user = false)
+    /// <summary>Waits for rate limits (429) and brief server errors this many times before giving up.</summary>
+    private const int MaxTransientRetries = 6;
+
+    private async Task<JsonDocument> GetJsonAsync(string relativeOrAbsoluteUrl, CancellationToken ct, bool retried = false, bool user = false, int transientRetries = 0)
     {
         var token = user ? await GetUserTokenAsync(ct).ConfigureAwait(false) : await GetTokenAsync(ct).ConfigureAwait(false);
         var http = httpFactory.CreateClient(DependencyService.HttpClientName);
@@ -327,6 +373,13 @@ public sealed partial class SpotifyService(
         try
         {
             response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (transientRetries < 2)
+        {
+            // A dropped connection halfway through a 700-song playlist shouldn't lose the pages already read.
+            logger.LogInformation(ex, "Spotify request failed for {Url}; retrying", url);
+            await Task.Delay(TimeSpan.FromSeconds(2 << transientRetries), ct).ConfigureAwait(false);
+            return await GetJsonAsync(relativeOrAbsoluteUrl, ct, retried, user, transientRetries + 1).ConfigureAwait(false);
         }
         catch (HttpRequestException ex)
         {
@@ -340,19 +393,22 @@ public sealed partial class SpotifyService(
             {
                 if (user) _userToken = null;
                 else _token = null;
-                return await GetJsonAsync(relativeOrAbsoluteUrl, ct, retried: true, user: user).ConfigureAwait(false);
+                return await GetJsonAsync(relativeOrAbsoluteUrl, ct, retried: true, user: user, transientRetries).ConfigureAwait(false);
             }
 
-            if (response.StatusCode == (HttpStatusCode)429)
+            // Rate limits and brief server errors: wait as Spotify asks (capped) and try again, several times.
+            var status = (int)response.StatusCode;
+            if (status is 429 or 500 or 502 or 503 or 504)
             {
-                var wait = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(2);
-                if (!retried && wait < TimeSpan.FromSeconds(30))
+                var wait = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(Math.Min(2 << transientRetries, 30));
+                if (transientRetries < MaxTransientRetries && wait <= TimeSpan.FromMinutes(2))
                 {
-                    await Task.Delay(wait, ct).ConfigureAwait(false);
-                    return await GetJsonAsync(relativeOrAbsoluteUrl, ct, retried: true, user: user).ConfigureAwait(false);
+                    logger.LogInformation("Spotify {Status} for {Url}; waiting {Wait}s", status, url, (int)wait.TotalSeconds);
+                    await Task.Delay(wait + TimeSpan.FromMilliseconds(Random.Shared.Next(200, 800)), ct).ConfigureAwait(false);
+                    return await GetJsonAsync(relativeOrAbsoluteUrl, ct, retried, user, transientRetries + 1).ConfigureAwait(false);
                 }
 
-                throw new SpotifyException("Spotify is rate limiting requests. Try again in a minute.", 429);
+                if (status == 429) throw new SpotifyException("Spotify is rate limiting requests. Try again in a few minutes.", 429);
             }
 
             if (!response.IsSuccessStatusCode)

@@ -98,7 +98,8 @@ public sealed partial class DownloadItemViewModel : ObservableObject
             }.Where(s => !string.IsNullOrEmpty(s)))
             : m.Status switch
             {
-                DownloadStatus.Completed => $"{FormatText} · {Format.Bytes(m.TotalBytes)} · {Format.RelativeTime(m.CompletedAt ?? m.CreatedAt)}",
+                // Absolute time: a relative "Just now" would go stale because finished rows are not refreshed.
+                DownloadStatus.Completed => $"{FormatText} · {Format.Bytes(m.TotalBytes)} · {Format.TimeShort(m.CompletedAt ?? m.CreatedAt)}",
                 DownloadStatus.Failed => m.ErrorMessage ?? "The download failed.",
                 DownloadStatus.Queued when m.ErrorMessage is not null => m.ErrorMessage,
                 _ => FormatText,
@@ -138,6 +139,22 @@ public sealed partial class DownloadItemViewModel : ObservableObject
 
     [RelayCommand]
     private void OpenSource() => _launcher.OpenUri(Model.Url);
+
+    [RelayCommand]
+    private void CopyLink()
+    {
+        try
+        {
+            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            package.SetText(Model.Url);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            _notifications.ShowInfo("Link copied", Model.Url);
+        }
+        catch (Exception ex)
+        {
+            _notifications.ShowError("Couldn't copy the link", ex.Message);
+        }
+    }
 
     [RelayCommand]
     private Task ShowError() =>

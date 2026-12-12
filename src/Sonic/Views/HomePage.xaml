@@ -14,7 +14,8 @@
     NavigationCacheMode="Required">
 
     <ScrollViewer>
-        <StackPanel MaxWidth="{StaticResource PageMaxWidth}" Padding="{StaticResource PagePadding}">
+        <!--  Home is a form: capped so fields stay readable on wide windows; a stretched element with MaxWidth is centred  -->
+        <StackPanel MaxWidth="1400" Padding="{StaticResource PagePadding}" HorizontalAlignment="Stretch">
 
             <!-- Hero -->
             <TextBlock Style="{StaticResource PageTitleTextStyle}" Text="Download music and video" />
@@ -25,7 +26,7 @@
                 Title="Setup needed"
                 Margin="0,16,0,0"
                 IsClosable="False"
-                IsOpen="{x:Bind helpers:Bind.Not(ViewModel.Tools.YtDlp.IsReady), Mode=OneWay}"
+                IsOpen="{x:Bind ViewModel.Tools.YtDlp.IsMissing, Mode=OneWay}"
                 Message="yt-dlp is required to analyze and download links."
                 Severity="Warning">
                 <InfoBar.ActionButton>
@@ -36,7 +37,7 @@
                 Title="Setup needed"
                 Margin="0,8,0,0"
                 IsClosable="False"
-                IsOpen="{x:Bind helpers:Bind.Not(ViewModel.Tools.Ffmpeg.IsReady), Mode=OneWay}"
+                IsOpen="{x:Bind ViewModel.Tools.Ffmpeg.IsMissing, Mode=OneWay}"
                 Message="FFmpeg is required to convert audio and embed album art."
                 Severity="Warning">
                 <InfoBar.ActionButton>
@@ -62,8 +63,7 @@
                             Height="36"
                             AutomationProperties.Name="Download now"
                             Command="{x:Bind ViewModel.QuickDownloadCommand}"
-                            IsEnabled="{x:Bind ViewModel.CanQuickDownload, Mode=OneWay}"
-                            ToolTipService.ToolTip="Download right away with the current options, without analyzing (Ctrl+Enter)">
+                            ToolTipService.ToolTip="{x:Bind ViewModel.QuickDownloadToolTip, Mode=OneWay}">
                             <FontIcon FontSize="14" Glyph="&#xE896;" />
                         </Button>
 
@@ -208,8 +208,9 @@
                     </StackPanel>
 
                     <InfoBar
-                        Title="Couldn't analyze this link"
-                        IsClosable="False"
+                        Title="{x:Bind ViewModel.AnalysisErrorTitle, Mode=OneWay}"
+                        Closed="OnErrorClosed"
+                        IsClosable="True"
                         IsOpen="{x:Bind helpers:Bind.IsTextNotEmpty(ViewModel.AnalysisError), Mode=OneWay}"
                         Message="{x:Bind ViewModel.AnalysisError, Mode=OneWay}"
                         Severity="Error">
@@ -227,9 +228,23 @@
                 Style="{StaticResource CardBorderStyle}"
                 Visibility="{x:Bind ViewModel.HasSearchResults, Mode=OneWay}">
                 <StackPanel Spacing="8">
-                    <Grid>
-                        <TextBlock VerticalAlignment="Center" Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind ViewModel.SearchTitle, Mode=OneWay}" />
-                        <Button HorizontalAlignment="Right" Command="{x:Bind ViewModel.ClearSearchCommand}" Content="Clear" />
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="{x:Bind ViewModel.SearchTitle, Mode=OneWay}"
+                            TextTrimming="CharacterEllipsis"
+                            TextWrapping="NoWrap"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.SearchTitle, Mode=OneWay}" />
+                        <Button
+                            Grid.Column="1"
+                            AutomationProperties.Name="Clear search results"
+                            Command="{x:Bind ViewModel.ClearSearchCommand}"
+                            Content="Clear" />
                     </Grid>
                     <ItemsControl ItemsSource="{x:Bind ViewModel.SearchResults}">
                         <ItemsControl.ItemTemplate>
@@ -302,8 +317,9 @@
                             Style="{StaticResource SubtitleTextBlockStyle}"
                             Text="{x:Bind ViewModel.AnalysisTitle, Mode=OneWay}"
                             TextTrimming="CharacterEllipsis"
-                            TextWrapping="Wrap" />
-                        <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind ViewModel.AnalysisSubtitle, Mode=OneWay}" />
+                            TextWrapping="Wrap"
+                            ToolTipService.ToolTip="{x:Bind ViewModel.AnalysisTitle, Mode=OneWay}" />
+                        <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind ViewModel.AnalysisSubtitle, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
                         <StackPanel Margin="0,4,0,0" Orientation="Horizontal" Spacing="6">
                             <Border Style="{StaticResource PillBorderStyle}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -594,7 +610,7 @@
                             <TextBlock Text="Preview" />
                         </StackPanel>
                     </Button>
-                    <Button Command="{x:Bind ViewModel.ClearAnalysisCommand}" Content="Clear" />
+                    <Button AutomationProperties.Name="Clear analysis" Command="{x:Bind ViewModel.ClearAnalysisCommand}" Content="Clear" />
                 </StackPanel>
                 <Button
                     Grid.Column="2"

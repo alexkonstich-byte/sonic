@@ -323,8 +323,20 @@ namespace Sonic.Core.Data.Migrations
                             b1.Property<string>("ArtworkUrl")
                                 .HasColumnType("TEXT");
 
+                            b1.Property<uint?>("DiscNumber")
+                                .HasColumnType("INTEGER");
+
                             b1.Property<string>("Genre")
                                 .HasColumnType("TEXT");
+
+                            b1.Property<int?>("PlaylistId")
+                                .HasColumnType("INTEGER");
+
+                            b1.Property<string>("PlaylistName")
+                                .HasColumnType("TEXT");
+
+                            b1.Property<uint?>("PlaylistPosition")
+                                .HasColumnType("INTEGER");
 
                             b1.Property<string>("Title")
                                 .HasColumnType("TEXT");

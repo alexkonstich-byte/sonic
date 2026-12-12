@@ -24,6 +24,12 @@ public interface INavigationService
     void Initialize(Frame frame);
     bool NavigateTo(PageKey page, object? parameter = null);
     void GoBack();
+
+    /// <summary>
+    /// Leaves the current page for good (e.g. its playlist was deleted): goes back, or to <paramref name="fallback"/>
+    /// when there is nothing to go back to, and keeps the page out of the back/forward history.
+    /// </summary>
+    void LeaveCurrentPage(PageKey fallback);
 }
 
 /// <summary>Page-key based navigation. Views receive their parameter through <see cref="INavigationAware"/>.</summary>
@@ -58,16 +64,55 @@ public sealed class NavigationService : INavigationService
     {
         if (_frame is null) return false;
         var type = Pages[page];
-        if (_frame.Content?.GetType() == type && parameter is null) return false;
+        var samePage = _frame.Content?.GetType() == type;
+        if (samePage && parameter is null) return false;
         var transition = page == PageKey.PlaylistDetail
             ? (NavigationTransitionInfo)new SlideNavigationTransitionInfo { Effect = SlideNavigationTransitionEffect.FromRight }
             : new EntranceNavigationTransitionInfo();
-        return _frame.Navigate(type, parameter, transition);
+        var backDepth = _frame.BackStack.Count;
+        var navigated = _frame.Navigate(type, parameter, transition);
+        // Jumping to a section of Settings while already on Settings shouldn't need an extra Back press.
+        if (navigated && samePage && page == PageKey.Settings && _frame.BackStack.Count > backDepth)
+        {
+            _frame.BackStack.RemoveAt(_frame.BackStack.Count - 1);
+            RaiseHistoryChanged();
+        }
+
+        return navigated;
     }
 
     public void GoBack()
     {
         if (_frame?.CanGoBack == true) _frame.GoBack();
+    }
+
+    public void LeaveCurrentPage(PageKey fallback)
+    {
+        if (_frame is null) return;
+        var leaving = _frame.Content?.GetType();
+        if (_frame.CanGoBack)
+        {
+            _frame.GoBack();
+            // Forward would return to the page that no longer exists.
+            _frame.ForwardStack.Clear();
+            return;
+        }
+
+        if (NavigateTo(fallback))
+        {
+            for (var i = _frame.BackStack.Count - 1; i >= 0; i--)
+            {
+                if (_frame.BackStack[i].SourcePageType == leaving) _frame.BackStack.RemoveAt(i);
+            }
+
+            RaiseHistoryChanged();
+        }
+    }
+
+    /// <summary>Re-announces the current page after the back stack was edited, so the Back button state is right.</summary>
+    private void RaiseHistoryChanged()
+    {
+        if (Current is { } key) Navigated?.Invoke(this, key);
     }
 
     private void OnNavigated(object sender, NavigationEventArgs e)

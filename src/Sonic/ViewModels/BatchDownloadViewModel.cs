@@ -1,10 +1,12 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using Sonic.Core.Abstractions;
 using Sonic.Core.Helpers;
 using Sonic.Core.Models;
+using Sonic.Core.Services;
 using Sonic.Helpers;
 using Sonic.Services;
 
@@ -23,18 +25,38 @@ public enum BatchItemState
 public sealed partial class BatchItemViewModel : ObservableObject
 {
     private int _alternativeIndex;
+    private string? _errorTitle;
 
     public BatchItemViewModel(BatchEntry entry, int index)
     {
         Entry = entry;
-        Index = index;
+        _index = index;
         _state = entry.IsLink ? BatchItemState.Ready : BatchItemState.NotSearched;
+        if (entry.Url is not { } url) return;
+
+        // Links that can't be queued as-is: say why up front instead of failing at download time.
+        var problem = SourceDetector.Detect(url) == SourcePlatform.Spotify ? "Spotify links: use Import playlist on Home"
+            : SourceDetector.IsProtectedStreamingService(url) ? "This service is DRM-protected and can't be downloaded"
+            : IsPlaylistOnlyLink(url) ? "Playlist link — open it on Home to pick videos"
+            : null;
+        if (problem is not null)
+        {
+            _errorTitle = "Can't download this link";
+            _error = problem;
+            _state = BatchItemState.Error;
+        }
     }
 
     public BatchEntry Entry { get; }
-    public int Index { get; }
+
+    /// <summary>Position in the list; reused items get a new one when the list is re-parsed.</summary>
+    [ObservableProperty] private int _index;
+
     public string Input => Entry.Display;
     public IReadOnlyList<MediaInfo> Alternatives { get; private set; } = [];
+
+    /// <summary>Title of an earlier download of this link (from the history), when known.</summary>
+    internal string? KnownTitle { get; set; }
 
     [ObservableProperty] private bool _isSelected = true;
 
@@ -67,7 +89,7 @@ public sealed partial class BatchItemViewModel : ObservableObject
         BatchItemState.Searching => "Searching…",
         BatchItemState.Found => Match?.Title ?? "Found",
         BatchItemState.NotFound => "Nothing found",
-        _ => "Search failed",
+        _ => _errorTitle ?? "Search failed",
     };
 
     public string MatchDetails
@@ -97,6 +119,25 @@ public sealed partial class BatchItemViewModel : ObservableObject
         _ => Glyphs.Clock,
     };
 
+    private static bool IsPlaylistOnlyLink(string url) =>
+        SourceDetector.Detect(url) is SourcePlatform.YouTube or SourcePlatform.YouTubeMusic
+        && !SourceDetector.CanonicalKey(url).StartsWith("youtube:", StringComparison.Ordinal)
+        && SourceDetector.TryNormalizeUrl(url, out var uri)
+        && uri.Query.TrimStart('?').Split('&').Any(p => p.StartsWith("list=", StringComparison.Ordinal));
+
+    /// <summary>Marks the item as failed with a short title and the reason shown under it.</summary>
+    public void Fail(string title, string message)
+    {
+        _errorTitle = title;
+        Error = message;
+        if (State == BatchItemState.Error)
+        {
+            OnPropertyChanged(nameof(MatchTitle));
+            OnPropertyChanged(nameof(MatchDetails));
+        }
+        else State = BatchItemState.Error;
+    }
+
     public void SetResults(IReadOnlyList<MediaInfo> results)
     {
         // Prefer the result whose length matches the list (when known), otherwise the top search hit.
@@ -105,6 +146,16 @@ public sealed partial class BatchItemViewModel : ObservableObject
             ? results.OrderBy(r => r.DurationSeconds is > 0 ? Math.Abs(r.DurationSeconds.Value - target.Value) <= 15 ? 0 : 1 : 2)
                 .ThenBy(r => r.DurationSeconds is > 0 ? Math.Abs(r.DurationSeconds.Value - target.Value) : double.MaxValue).ToList()
             : results.ToList();
+        // The same scoring as playlist downloads (title/artist/length, no karaoke/cover/live) picks the first match.
+        var best = PlaylistDownloadService.PickBest(new PlaylistEntry
+        {
+            Title = Entry.Title ?? Entry.Display,
+            Artist = Entry.Artist,
+            Album = Entry.Album,
+            DurationSeconds = Entry.DurationSeconds ?? 0,
+        }, results);
+        if (best is not null && ordered.Remove(best)) ordered.Insert(0, best);
+        _errorTitle = null;
         Alternatives = ordered;
         _alternativeIndex = 0;
         Match = ordered.FirstOrDefault();
@@ -118,6 +169,14 @@ public sealed partial class BatchItemViewModel : ObservableObject
     {
         if (Alternatives.Count < 2) return;
         _alternativeIndex = (_alternativeIndex + 1) % Alternatives.Count;
+        // The history check was for the previous match: clear it so the new URL is looked up again.
+        if (IsDownloaded)
+        {
+            IsDownloaded = false;
+            IsSelected = true;
+        }
+
+        CheckedUrl = null;
         Match = Alternatives[_alternativeIndex];
         OnPropertyChanged(nameof(MatchDetails));
     }
@@ -189,6 +248,9 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
     partial void OnModeIndexChanged(int value) => ApplyDefaultFolder();
 
     private IReadOnlyList<BatchEntry>? _fileEntries;
+    private bool _fileTruncated;
+    private bool _truncated;
+    private Task<IReadOnlyDictionary<string, DownloadItem>>? _history;
     private bool _settingTextFromFile;
     private CancellationTokenSource? _parseDebounce;
     private CancellationTokenSource? _searchCts;
@@ -200,7 +262,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
     [ObservableProperty] private string _inputText = string.Empty;
     [ObservableProperty] private string _fileName = string.Empty;
     [ObservableProperty] private bool _isSearching;
-    [ObservableProperty] private string _summary = "Paste links or song names, one per line — or open a .txt, .csv or .m3u file.";
+    [ObservableProperty] private string _summary = "Paste links or song names, one per line — or open a .txt, .csv, .tsv or .m3u file.";
     [ObservableProperty] private string _error = string.Empty;
 
     [ObservableProperty]
@@ -210,7 +272,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
     [ObservableProperty] private Option<AudioFormat> _selectedFormat;
     [ObservableProperty] private Option<int> _selectedVideoQuality;
     [ObservableProperty] private bool _saveAsPlaylist;
-    [ObservableProperty] private string _playlistName = $"Batch {DateTime.Now:d MMM yyyy}";
+    [ObservableProperty] private string _playlistName = "Batch " + DateTime.Now.ToString("d MMM yyyy", CultureInfo.GetCultureInfo("en-US"));
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DownloadButtonText), nameof(CanDownload))]
@@ -251,8 +313,13 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
     {
         try
         {
-            var entries = await Task.Run(() => BatchListParser.ParseFile(path));
+            var (entries, truncated) = await Task.Run(() =>
+            {
+                var parsed = BatchListParser.ParseFile(path, out var cut);
+                return (parsed, cut);
+            });
             _fileEntries = entries;
+            _fileTruncated = truncated;
             _settingTextFromFile = true;
             InputText = string.Join(Environment.NewLine, entries.Select(e => e.Url ?? e.Display));
             _settingTextFromFile = false;
@@ -270,22 +337,24 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
     [RelayCommand]
     private async Task OpenFileAsync()
     {
-        var path = await windows.PickOpenFileAsync(".txt", ".csv", ".m3u", ".m3u8");
+        var path = await windows.PickOpenFileAsync(".txt", ".csv", ".tsv", ".m3u", ".m3u8");
         if (path is not null) await LoadFileAsync(path);
     }
 
     private void Rebuild()
     {
-        var entries = _fileEntries ?? BatchListParser.ParseLines(InputText);
+        var truncated = _fileTruncated;
+        var entries = _fileEntries ?? BatchListParser.ParseLines(InputText, out truncated);
+        _truncated = truncated;
         // Keep results that were already searched when the same line is still present.
-        var previous = Items.ToDictionary(i => (i.Entry.Url ?? i.Entry.Query).ToLowerInvariant(), i => i);
+        var previous = new Dictionary<string, BatchItemViewModel>(StringComparer.Ordinal);
+        foreach (var i in Items) previous.TryAdd(BatchListParser.KeyOf(i.Entry), i);
         Items.Clear();
         var index = 1;
         foreach (var entry in entries)
         {
-            var key = (entry.Url ?? entry.Query).ToLowerInvariant();
-            var item = previous.TryGetValue(key, out var old) && old.Entry == entry ? old : new BatchItemViewModel(entry, index);
-            item.PropertyChanged += (_, e) => { if (e.PropertyName is nameof(BatchItemViewModel.IsSelected) or nameof(BatchItemViewModel.State)) UpdateCounts(); };
+            var item = previous.Remove(BatchListParser.KeyOf(entry), out var old) && old.Entry == entry ? old : CreateItem(entry, index);
+            item.Index = index;
             Items.Add(item);
             index++;
         }
@@ -294,36 +363,66 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
         _ = MarkDownloadedAsync(Items.ToList());
     }
 
+    /// <summary>Creates a row and subscribes to it once (reused rows keep their single subscription).</summary>
+    private BatchItemViewModel CreateItem(BatchEntry entry, int index)
+    {
+        var item = new BatchItemViewModel(entry, index);
+        item.PropertyChanged += (_, e) =>
+        {
+            switch (e.PropertyName)
+            {
+                case nameof(BatchItemViewModel.IsSelected) or nameof(BatchItemViewModel.State) or nameof(BatchItemViewModel.IsDownloaded):
+                    UpdateCounts();
+                    break;
+                case nameof(BatchItemViewModel.Match) when item.Url is { } url && item.CheckedUrl != url && Items.Contains(item):
+                    // A new match (search result or "next match"): look the new link up in the history.
+                    _ = MarkDownloadedAsync([item]);
+                    break;
+            }
+        };
+        return item;
+    }
+
     /// <summary>Flags (and deselects) items that were downloaded before.</summary>
     private async Task MarkDownloadedAsync(IReadOnlyList<BatchItemViewModel> items)
     {
         if (!settings.Current.WarnAlreadyDownloaded) return;
-        var changed = false;
+        var toCheck = new List<(BatchItemViewModel Item, string Url)>();
         foreach (var item in items)
         {
             if (item.Url is not { } url || item.CheckedUrl == url) continue;
             item.CheckedUrl = url;
-            try
-            {
-                var found = await queue.FindPreviousDownloadAsync(url) is { FilePath: { } file } && File.Exists(file);
-                item.IsDownloaded = found;
-                if (found && item.IsSelected)
-                {
-                    item.IsSelected = false;
-                    changed = true;
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogDebug(ex, "History lookup failed");
-                return;
-            }
+            toCheck.Add((item, url));
         }
 
-        if (changed)
+        if (toCheck.Count == 0) return;
+        try
         {
-            var count = Items.Count(i => i.IsDownloaded);
-            Summary += $" · {Format.Count(count, "item")} already downloaded (deselected)";
+            // The history is read once for the dialog, not once per item.
+            _history ??= queue.FindPreviousDownloadsAsync();
+            var history = await _history;
+            // File.Exists touches the disk (possibly a network drive): keep it off the UI thread.
+            var found = await Task.Run(() => toCheck
+                .Select(c => history.TryGetValue(SourceDetector.CanonicalKey(c.Url), out var d) && d.FilePath is { } file && File.Exists(file) ? d : null)
+                .ToList());
+            for (var n = 0; n < toCheck.Count; n++)
+            {
+                var (item, url) = toCheck[n];
+                if (item.Url != url) continue; // the match changed meanwhile; that change starts its own check
+                item.IsDownloaded = found[n] is not null;
+                if (found[n] is not { } previous) continue;
+                item.KnownTitle = previous.Title;
+                if (item.IsSelected) item.IsSelected = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "History lookup failed");
+            _history = null;
+            foreach (var (item, url) in toCheck)
+            {
+                if (item.CheckedUrl == url) item.CheckedUrl = null;
+            }
         }
     }
 
@@ -332,10 +431,15 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
         ReadyCount = Items.Count(i => i.IsSelected && i.IsReady);
         UnsearchedCount = Items.Count(i => i.IsSelected && i.State == BatchItemState.NotSearched);
         var links = Items.Count(i => i.Entry.IsLink);
+        var blocked = Items.Count(i => i.Entry.IsLink && i.State == BatchItemState.Error);
+        var downloaded = Items.Count(i => i.IsDownloaded);
         Summary = Items.Count == 0
-            ? "Paste links or song names, one per line — or open a .txt, .csv or .m3u file."
+            ? "Paste links or song names, one per line — or open a .txt, .csv, .tsv or .m3u file."
             : $"{Format.Count(Items.Count, "item")}: {links} links, {Items.Count - links} to search" +
-              (UnsearchedCount > 0 ? $" · {UnsearchedCount} not searched yet — select Find matches" : string.Empty);
+              (UnsearchedCount > 0 ? $" · {UnsearchedCount} not searched yet — select Find matches" : string.Empty) +
+              (blocked > 0 ? $" · {Format.Count(blocked, "link")} can't be downloaded here" : string.Empty) +
+              (downloaded > 0 ? $" · {Format.Count(downloaded, "item")} already downloaded (deselected)" : string.Empty) +
+              (_truncated ? $" · Only the first {BatchListParser.MaxEntries.ToString("N0", CultureInfo.GetCultureInfo("en-US"))} were loaded" : string.Empty);
     }
 
     [RelayCommand]
@@ -344,7 +448,8 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
         _searchCts?.Cancel();
         _searchCts = new CancellationTokenSource();
         var token = _searchCts.Token;
-        var pending = Items.Where(i => i.IsSelected && i.State is BatchItemState.NotSearched or BatchItemState.Error or BatchItemState.NotFound).ToList();
+        // Links are never searched (an Error on a link means it can't be downloaded, not that a search failed).
+        var pending = Items.Where(i => i.IsSelected && !i.Entry.IsLink && i.State is BatchItemState.NotSearched or BatchItemState.Error or BatchItemState.NotFound).ToList();
         if (pending.Count == 0) return;
 
         IsSearching = true;
@@ -388,8 +493,8 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
             IsSearching = false;
             UpdateCounts();
             _ = MarkDownloadedAsync(Items.ToList());
-            var failed = Items.Count(i => i.State == BatchItemState.Error);
-            if (failed > 0) Error = $"{failed} searches failed. {Items.First(i => i.State == BatchItemState.Error).Error}";
+            var failed = Items.Where(i => !i.Entry.IsLink && i.State == BatchItemState.Error).ToList();
+            if (failed.Count > 0) Error = $"{failed.Count} searches failed. {failed[0].Error}";
         }
     }
 
@@ -416,40 +521,75 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
         Error = string.Empty;
         var kind = IsVideoMode ? MediaKind.Video : MediaKind.Audio;
 
+        // Skip links already waiting or running in the queue, and items that resolved to the same media.
+        var keys = new HashSet<string>(
+            queue.Items.Where(d => !d.Status.IsTerminal()).Select(d => SourceDetector.CanonicalKey(d.Url)),
+            StringComparer.Ordinal);
+        var alreadyQueued = 0;
+        var toQueue = new List<BatchItemViewModel>();
+        foreach (var i in ready)
+        {
+            if (keys.Add(SourceDetector.CanonicalKey(i.Url))) toQueue.Add(i);
+            else
+            {
+                alreadyQueued++;
+                i.IsSelected = false;
+            }
+        }
+
+        if (toQueue.Count == 0)
+        {
+            Error = "Everything selected is already in the download queue.";
+            return false;
+        }
+
+        ready = toQueue;
+        IReadOnlyList<PlaylistEntry>? entries = null;
         try
         {
-            IReadOnlyList<PlaylistEntry>? entries = null;
             if (SaveAsPlaylist && kind == MediaKind.Audio)
             {
                 var playlist = await playlists.CreateAsync(string.IsNullOrWhiteSpace(PlaylistName) ? "Batch" : PlaylistName);
                 entries = await playlists.AddExternalEntriesAsync(playlist.Id, ready.Select(i => new PlaylistEntry
                 {
-                    Title = i.Entry.Title ?? i.Match?.Track ?? i.Match?.Title ?? i.Entry.Display,
+                    // Link-only lines: the found match or an earlier download knows the real title; the URL is the last resort.
+                    Title = i.Entry.Title ?? i.Match?.Track ?? i.Match?.Title ?? i.KnownTitle ?? i.Entry.Display,
                     Artist = i.Entry.Artist ?? i.Match?.Artist ?? i.Match?.Uploader,
                     Album = i.Entry.Album,
                     DurationSeconds = i.Entry.DurationSeconds ?? i.Match?.DurationSeconds ?? 0,
                     ArtworkUrl = i.Match?.ThumbnailUrl,
                 }).ToList());
             }
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Couldn't create the playlist for the list");
+            Error = "The playlist couldn't be created: " + ex.Message;
+            return false;
+        }
 
-            var video = kind == MediaKind.Video ? settings.Current.CreateDefaultVideoOptions() : null;
-            if (video is not null) video.MaxHeight = SelectedVideoQuality.Value;
+        var video = kind == MediaKind.Video ? settings.Current.CreateDefaultVideoOptions() : null;
+        if (video is not null) video.MaxHeight = SelectedVideoQuality.Value;
 
-            var sequenceKey = DownloadInOrder ? DownloadSequence.NewKey("list") : null;
-            for (var n = 0; n < ready.Count; n++)
+        var sequenceKey = DownloadInOrder ? DownloadSequence.NewKey("list") : null;
+        var queued = new List<BatchItemViewModel>();
+        var failed = new List<(BatchItemViewModel Item, string Message)>();
+        for (var n = 0; n < ready.Count; n++)
+        {
+            var item = ready[n];
+            // Song lists know the real artist/title; use them for the tags instead of the video title.
+            var hints = kind == MediaKind.Audio && item.Entry is { Title: { Length: > 0 }, Artist: { Length: > 0 } } e
+                ? new MetadataHints { Title = e.Title, Artist = e.Artist, Album = e.Album }
+                : null;
+            try
             {
-                var item = ready[n];
-                // Song lists know the real artist/title; use them for the tags instead of the video title.
-                var hints = kind == MediaKind.Audio && item.Entry is { Title: { Length: > 0 }, Artist: { Length: > 0 } } e
-                    ? new MetadataHints { Title = e.Title, Artist = e.Artist, Album = e.Album }
-                    : null;
                 await queue.EnqueueAsync(new DownloadRequest
                 {
                     Url = item.Url!,
                     Kind = kind,
                     OutputDirectory = SaveToFolder.Trim(),
                     Video = video,
-                    Title = item.Entry.Title ?? item.Match?.Title,
+                    Title = item.Entry.Title ?? item.Match?.Title ?? item.KnownTitle,
                     Artist = item.Entry.Artist ?? item.Match?.Uploader,
                     ThumbnailUrl = item.Match?.ThumbnailUrl,
                     DurationSeconds = item.Match?.DurationSeconds,
@@ -459,17 +599,26 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
                     SequenceKey = sequenceKey,
                 });
                 QueuedCount++;
+                queued.Add(item);
             }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // One bad link (DRM, unsupported site…) must not stop the rest of the list.
+                logger.LogWarning(ex, "Couldn't queue {Url}", item.Url);
+                failed.Add((item, ex.Message));
+            }
+        }
 
-            await settings.UpdateAsync(s => s.LastMediaKind = kind);
-            return true;
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-        {
-            logger.LogWarning(ex, "Batch enqueue failed");
-            Error = ex.Message;
-            return QueuedCount > 0;
-        }
+        if (queued.Count > 0) await settings.UpdateAsync(s => s.LastMediaKind = kind);
+        if (failed.Count == 0) return true;
+
+        // Keep the dialog open listing what failed; deselect what was queued so another click doesn't queue it twice.
+        foreach (var item in queued) item.IsSelected = false;
+        foreach (var (item, message) in failed) item.Fail("Couldn't queue", message);
+        Error = $"{failed.Count} couldn't be queued: {failed[0].Message}" +
+                (queued.Count > 0 ? $" {Format.Count(queued.Count, "item")} queued." : string.Empty) +
+                (alreadyQueued > 0 ? $" {alreadyQueued} already in the queue." : string.Empty);
+        return false;
     }
 
     public void Cancel()

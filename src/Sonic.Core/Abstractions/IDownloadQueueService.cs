@@ -57,6 +57,12 @@ public interface IDownloadQueueService : IAsyncDisposable
     /// <summary>The most recent completed download of the same media (URL variants are matched), if any.</summary>
     Task<DownloadItem?> FindPreviousDownloadAsync(string url, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Finished downloads for many links at once (reads the history once): canonical link key → the latest completed
+    /// download. Use <see cref="Helpers.SourceDetector.CanonicalKey"/> on a link to look it up.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, DownloadItem>> FindPreviousDownloadsAsync(CancellationToken cancellationToken = default);
+
     /// <summary>Retries failed items in the queue that match <paramref name="filter"/>. Returns how many were retried.</summary>
     Task<int> RetryFailedAsync(Func<DownloadItem, bool> filter);
 }
@@ -68,4 +74,7 @@ public interface IDownloadPipeline
 
     /// <summary>Deletes partial data kept for resuming the download.</summary>
     void DeleteWorkingData(Guid id);
+
+    /// <summary>Deletes working folders that belong to none of <paramref name="keep"/> (left by removed or finished downloads).</summary>
+    void DeleteOrphanWorkingData(IReadOnlyCollection<Guid> keep) { }
 }

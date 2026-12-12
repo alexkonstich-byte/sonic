@@ -11,6 +11,9 @@ public interface ITrayService : IDisposable
     /// <summary>Whether the global hotkeys could be registered (another app may own them).</summary>
     bool HotkeysRegistered { get; }
 
+    /// <summary>Whether the notification-area icon exists (closing to the tray is only safe then).</summary>
+    bool IsIconVisible { get; }
+
     void Initialize();
     void ApplySettings();
     void SetTooltip(string text);
@@ -57,6 +60,8 @@ public sealed class TrayService : ITrayService
     }
 
     public bool HotkeysRegistered { get; private set; }
+
+    public bool IsIconVisible => _hwnd != IntPtr.Zero && _iconAdded;
 
     public void Initialize()
     {
@@ -169,8 +174,9 @@ public sealed class TrayService : ITrayService
         {
             AppendMenu(menu, MF_STRING, CmdOpen, "Open Sonic");
             AppendMenu(menu, MF_SEPARATOR, 0, null);
-            AppendMenu(menu, MF_STRING, CmdAudio, $"Download audio from clipboard\t{AudioHotkeyText}");
-            AppendMenu(menu, MF_STRING, CmdVideo, $"Download video from clipboard\t{VideoHotkeyText}");
+            // Show the shortcuts only when they actually work.
+            AppendMenu(menu, MF_STRING, CmdAudio, HotkeysRegistered ? $"Download audio from clipboard\t{AudioHotkeyText}" : "Download audio from clipboard");
+            AppendMenu(menu, MF_STRING, CmdVideo, HotkeysRegistered ? $"Download video from clipboard\t{VideoHotkeyText}" : "Download video from clipboard");
             AppendMenu(menu, MF_SEPARATOR, 0, null);
             AppendMenu(menu, MF_STRING, CmdPause, "Pause all downloads");
             AppendMenu(menu, MF_STRING, CmdResume, "Resume all downloads");
@@ -203,7 +209,19 @@ public sealed class TrayService : ITrayService
                 await _activation.DownloadClipboardAsync(MediaKind.Video);
                 break;
             case CmdPause:
-                foreach (var i in _queue.Items.Where(i => i.Status is DownloadStatus.Queued || i.Status.IsActive()).ToList()) await _queue.PauseAsync(i.Id);
+                // Same rule as the Downloads page: songs already converting or tagging finish instead of pausing.
+                foreach (var i in _queue.Items.Where(i => i.Status is DownloadStatus.Queued or DownloadStatus.Downloading).ToList())
+                {
+                    try
+                    {
+                        await _queue.PauseAsync(i.Id);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Pausing {Id} from the tray failed", i.Id);
+                    }
+                }
+
                 break;
             case CmdResume:
                 foreach (var i in _queue.Items.Where(i => i.Status == DownloadStatus.Paused).ToList()) await _queue.ResumeAsync(i.Id);

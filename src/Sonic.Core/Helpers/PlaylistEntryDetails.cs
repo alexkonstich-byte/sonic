@@ -16,15 +16,19 @@ public static partial class PlaylistEntryDetails
     public const int MaxEntries = 200;
 
     public static bool LacksTitle(MediaInfo info) =>
-        string.IsNullOrWhiteSpace(info.Title) || info.Title == info.Id || info.Title == "Untitled" || LooksLikeId(info.Title, info.Url);
+        string.IsNullOrWhiteSpace(info.Title) || info.Title == info.Id || LooksLikeId(info.Title, info.Url);
 
     /// <summary>A "title" that is only the id from the link, such as VK's "-220155889_456270490".</summary>
     public static bool LooksLikeId(string? title, string? url)
     {
-        if (string.IsNullOrWhiteSpace(title) || title == "Untitled") return true;
+        if (string.IsNullOrWhiteSpace(title)) return true;
         var t = title.Trim();
-        if (t.Contains(' ')) return false;
-        return IdPattern().IsMatch(t) || (url is not null && url.Contains(t, StringComparison.OrdinalIgnoreCase));
+        // Ids are one word with digits or underscores; real one-word titles ("Believer", "Summer") never count.
+        if (t.Contains(' ') || !t.Any(c => char.IsDigit(c) || c == '_')) return false;
+        if (VkIdPattern().IsMatch(t)) return true;
+        // Anything else only when it is a whole piece of the link: "watch?v=dQw4w9WgXcQ" → "dQw4w9WgXcQ".
+        return url is not null && url.Split(['/', '?', '&', '=', '#'], StringSplitOptions.RemoveEmptyEntries)
+            .Any(part => part.Equals(t, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -59,8 +63,9 @@ public static partial class PlaylistEntryDetails
         return a[..n];
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"^-?\d+(?:_[a-z]*_?\d+)+$|^(?=.*\d)[A-Za-z0-9_-]{11}$")]
-    private static partial System.Text.RegularExpressions.Regex IdPattern();
+    /// <summary>VK owner/item ids: "-220155889_456239017", "-220155889_playlist_138".</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"^-?\d+(?:_[a-z]*_?\d+)+$")]
+    private static partial System.Text.RegularExpressions.Regex VkIdPattern();
 
     /// <summary>Title, cover or length is missing: the row can't be recognized without a full read.</summary>
     public static bool LacksEssentials(MediaInfo info) =>

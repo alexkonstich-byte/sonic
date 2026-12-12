@@ -26,7 +26,7 @@ public sealed partial class ShareIntegrationService : ObservableObject
         _notifications = notifications;
         _dialogs = dialogs;
         _logger = logger;
-        Refresh();
+        // Not refreshed here: listing packages is slow. UpdateRegistrationAsync (at startup) refreshes in the background.
     }
 
     private static string IdentityDirectory => Path.Combine(AppContext.BaseDirectory, "identity");
@@ -55,11 +55,18 @@ public sealed partial class ShareIntegrationService : ObservableObject
         : !IsRegistered ? "Share a link from a browser or another app straight to Sonic. Needs one administrator prompt."
         : "On. Choose Share in a browser or app, then Sonic.";
 
+    /// <summary>Slow (asks the package manager): call it off the UI thread.</summary>
     private static Windows.ApplicationModel.Package? FindPackage()
     {
         try
         {
-            return new PackageManager().FindPackagesForUser(string.Empty).FirstOrDefault(p => p.Id.Name == PackageName);
+            var manager = new PackageManager();
+            // Filtering by name and publisher (the certificate's subject) avoids listing every package of the user.
+            if (Publisher() is { } publisher
+                && manager.FindPackagesForUser(string.Empty, PackageName, publisher).FirstOrDefault() is { } match)
+                return match;
+            // The subject may be formatted differently from the package's publisher: fall back to the full list.
+            return manager.FindPackagesForUser(string.Empty).FirstOrDefault(p => p.Id.Name == PackageName);
         }
         catch (Exception)
         {
@@ -67,12 +74,33 @@ public sealed partial class ShareIntegrationService : ObservableObject
         }
     }
 
-    public void Refresh() => IsRegistered = FindPackage() is not null;
+    private static string? Publisher()
+    {
+        try
+        {
+            if (!File.Exists(CertificatePath)) return null;
+            using var cert = X509CertificateLoader.LoadCertificateFromFile(CertificatePath);
+            return string.IsNullOrWhiteSpace(cert.Subject) ? null : cert.Subject;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
-    /// <summary>After an app update: re-register the newer identity package so it points at the new version.</summary>
+    private static Task<Windows.ApplicationModel.Package?> FindPackageAsync() => Task.Run(() => FindPackage());
+
+    public async Task RefreshAsync() => IsRegistered = await FindPackageAsync() is not null;
+
+    /// <summary>
+    /// At startup: reads whether the package is registered, and after an app update re-registers the newer identity
+    /// package so it points at the new version.
+    /// </summary>
     public async Task UpdateRegistrationAsync()
     {
-        if (!IsAvailable || FindPackage() is not { } package) return;
+        var package = await FindPackageAsync();
+        IsRegistered = package is not null;
+        if (!IsAvailable || package is null) return;
         var current = AppVersion();
         var registered = package.Id.Version;
         if (current is null || (registered.Major, registered.Minor, registered.Build) == (current.Major, current.Minor, current.Build)) return;
@@ -112,7 +140,7 @@ public sealed partial class ShareIntegrationService : ObservableObject
             }
 
             await RegisterAsync();
-            Refresh();
+            await RefreshAsync();
             _notifications.ShowSuccess("Sonic is in the Share menu", "Share › Sonic in a browser or app now opens the link here.");
         }
         catch (Exception ex)
@@ -132,13 +160,13 @@ public sealed partial class ShareIntegrationService : ObservableObject
         IsBusy = true;
         try
         {
-            if (FindPackage() is { } package)
+            if (await FindPackageAsync() is { } package)
             {
                 var result = await new PackageManager().RemovePackageAsync(package.Id.FullName);
                 if (result.ExtendedErrorCode is { } error) throw new InvalidOperationException(result.ErrorText, error);
             }
 
-            Refresh();
+            await RefreshAsync();
             // Offer to remove the certificate too; Sonic doesn't need it without the Share menu.
             if (File.Exists(CertificatePath))
             {

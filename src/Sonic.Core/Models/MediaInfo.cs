@@ -13,12 +13,16 @@ public sealed class MediaInfo
     public string? Genre { get; init; }
     public uint? ReleaseYear { get; init; }
     public uint? TrackNumber { get; init; }
+    public uint? DiscNumber { get; init; }
+    public string? AlbumArtist { get; init; }
     public string? ThumbnailUrl { get; init; }
     public double? DurationSeconds { get; init; }
     public string? Extractor { get; init; }
     public SourcePlatform Source { get; init; }
     public bool IsPlaylist { get; init; }
     public bool IsLive { get; init; }
+    /// <summary>A scheduled premiere or live stream that hasn't started: nothing to download yet.</summary>
+    public bool IsUpcoming { get; init; }
     public IReadOnlyList<MediaFormat> AudioFormats { get; init; } = [];
     public IReadOnlyList<MediaInfo> Entries { get; init; } = [];
 

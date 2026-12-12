@@ -121,7 +121,7 @@
             </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="vm:PlaylistEntryViewModel">
-                    <Grid Padding="0,6" Background="Transparent" ColumnSpacing="12" DoubleTapped="OnEntryDoubleTapped">
+                    <Grid MaxWidth="1600" Padding="0,6" HorizontalAlignment="Stretch" Background="Transparent" ColumnSpacing="12" DoubleTapped="OnEntryDoubleTapped">
                         <Grid.ContextFlyout>
                             <MenuFlyout>
                                 <MenuFlyoutItem Click="OnPlayClick" IsEnabled="{x:Bind IsAvailable}" Text="Play">

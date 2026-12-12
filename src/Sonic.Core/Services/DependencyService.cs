@@ -62,18 +62,59 @@ public sealed partial class DependencyService(
         lock (_lock) return _status[kind];
     }
 
-    public string RequireYtDlp()
+    public string RequireYtDlp() =>
+        RequireTool(ToolKind.YtDlp, "yt-dlp is not installed. Install it from Settings › Integrations.");
+
+    public string RequireFfmpeg() =>
+        RequireTool(ToolKind.Ffmpeg, "FFmpeg is not installed. Install it from Settings › Integrations.");
+
+    /// <summary>How long a download waits for a tool that is being installed, updated or detected.</summary>
+    private static readonly TimeSpan BusyWait = TimeSpan.FromMinutes(5);
+
+    /// <summary>Timeout for the online "is there a newer version" checks (the HTTP client's default is minutes).</summary>
+    private static readonly TimeSpan UpdateCheckTimeout = TimeSpan.FromSeconds(15);
+
+    private string RequireTool(ToolKind kind, string missingMessage)
     {
-        var s = GetStatus(ToolKind.YtDlp);
+        var s = GetStatus(kind);
+        // While the tool is being installed/updated (e.g. right after the first start), wait instead of failing the
+        // download for good. Only off the UI thread: downloads run on the thread pool, the UI must never block.
+        if (IsBusy(s.State) && SynchronizationContext.Current is null) s = WaitWhileBusy(kind);
         if (s.IsUsable && s.Path is not null && File.Exists(s.Path)) return s.Path;
-        throw new DependencyMissingException(ToolKind.YtDlp, "yt-dlp is not installed. Install it from Settings › Integrations.");
+        throw new DependencyMissingException(kind, IsBusy(s.State)
+            ? $"{s.DisplayName} is still being installed. Try again in a moment."
+            : missingMessage);
     }
 
-    public string RequireFfmpeg()
+    private static bool IsBusy(ToolState state) => state is ToolState.Installing or ToolState.Checking;
+
+    private ToolStatus WaitWhileBusy(ToolKind kind)
     {
-        var s = GetStatus(ToolKind.Ffmpeg);
-        if (s.IsUsable && s.Path is not null && File.Exists(s.Path)) return s.Path;
-        throw new DependencyMissingException(ToolKind.Ffmpeg, "FFmpeg is not installed. Install it from Settings › Integrations.");
+        // Not disposed on purpose: a StatusChanged invocation already in flight may still call Set().
+        var changed = new ManualResetEventSlim(false);
+        void OnChanged(object? sender, ToolStatus status)
+        {
+            if (status.Kind == kind) changed.Set();
+        }
+
+        StatusChanged += OnChanged;
+        try
+        {
+            logger.LogInformation("Waiting for {Tool} to finish installing", kind);
+            var deadline = DateTime.UtcNow + BusyWait;
+            while (true)
+            {
+                changed.Reset();
+                var s = GetStatus(kind);
+                var left = deadline - DateTime.UtcNow;
+                if (!IsBusy(s.State) || left <= TimeSpan.Zero) return s;
+                changed.Wait(left < TimeSpan.FromSeconds(2) ? left : TimeSpan.FromSeconds(2));
+            }
+        }
+        finally
+        {
+            StatusChanged -= OnChanged;
+        }
     }
 
     public IReadOnlyList<string> GetYtDlpRuntimeArguments()
@@ -354,7 +395,9 @@ public sealed partial class DependencyService(
         try
         {
             var http = httpFactory.CreateClient(HttpClientName);
-            var release = await http.GetFromJsonAsync<GitHubRelease>(YtDlpLatestApi, ct).ConfigureAwait(false);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(UpdateCheckTimeout);
+            var release = await http.GetFromJsonAsync<GitHubRelease>(YtDlpLatestApi, cts.Token).ConfigureAwait(false);
             return release?.TagName;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
@@ -368,7 +411,9 @@ public sealed partial class DependencyService(
     {
         try
         {
-            return await GetTextOrThrowAsync(url, ct).ConfigureAwait(false);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(UpdateCheckTimeout);
+            return await GetTextOrThrowAsync(url, cts.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {

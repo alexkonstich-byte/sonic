@@ -122,9 +122,9 @@
                                     <FontIcon Glyph="&#xE774;" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
-                            <MenuFlyoutItem Command="{x:Bind Item.OpenFolderCommand}" Text="Open folder">
+                            <MenuFlyoutItem Command="{x:Bind Item.CopyLinkCommand}" Text="Copy link">
                                 <MenuFlyoutItem.Icon>
-                                    <FontIcon Glyph="&#xE8B7;" />
+                                    <FontIcon Glyph="&#xE8C8;" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
                             <MenuFlyoutSeparator />

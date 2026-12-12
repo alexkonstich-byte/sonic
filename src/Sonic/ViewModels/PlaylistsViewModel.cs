@@ -128,6 +128,14 @@ public sealed partial class PlaylistsViewModel : ObservableObject, INavigationAw
     {
         if (!await _dialogs.ConfirmAsync("Delete playlist?", $"\"{playlist.Name}\" will be deleted. Downloaded files are not deleted.", "Delete", destructive: true))
             return;
-        await _playlistService.DeleteAsync(playlist.Id);
+        try
+        {
+            await _playlistService.DeleteAsync(playlist.Id);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Deleting playlist {Id} failed", playlist.Id);
+            await _dialogs.ShowErrorAsync("Couldn't delete the playlist", ex.Message);
+        }
     }
 }

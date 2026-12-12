@@ -119,14 +119,46 @@ public sealed partial class PlaylistDownloadViewModel : ObservableObject
         _ = ScanAsync();
     }
 
+    /// <summary>True while songs are being linked/queued (the folder can't change then).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChangeFolder))]
+    private bool _isDownloading;
+
+    public bool CanChangeFolder => !IsDownloading;
+
+    private CancellationTokenSource? _rescanCts;
+
     partial void OnSaveToFolderChanged(string value)
     {
-        // A different folder needs a new scan.
+        if (IsDownloading) return;
+        // A different folder needs a new scan: stop the running one (its plan is for the old folder).
+        _cts?.Cancel();
         _plan = null;
         ToDownloadCount = 0;
         ToLinkCount = 0;
         Rows.Clear();
-        Summary = HasFolderError ? string.Empty : "Select Scan folder to check which songs are already there.";
+        Status = string.Empty;
+        Summary = HasFolderError ? string.Empty : "Checking which songs are already in this folder…";
+        _ = RescanSoonAsync();
+    }
+
+    /// <summary>Rescans shortly after the folder stops changing (typing a path changes it on every key).</summary>
+    private async Task RescanSoonAsync()
+    {
+        _rescanCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _rescanCts = cts;
+        try
+        {
+            await Task.Delay(600, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (!ReferenceEquals(_rescanCts, cts) || HasFolderError || IsDownloading) return;
+        await ScanAsync();
     }
 
     private bool CanScan() => !IsBusy;
@@ -136,14 +168,22 @@ public sealed partial class PlaylistDownloadViewModel : ObservableObject
     {
         if (HasFolderError) return;
         _cts?.Cancel();
-        _cts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _cts = cts;
         IsBusy = true;
         IsProgressIndeterminate = true;
         Status = "Scanning the folder…";
         try
         {
             var folder = SaveToFolder.Trim();
-            var plan = await Task.Run(() => _service.AnalyzeAsync(_playlistId, folder, new Progress<string>(s => Status = s), _cts.Token));
+            var plan = await Task.Run(() => _service.AnalyzeAsync(_playlistId, folder, new Progress<string>(s =>
+            {
+                if (ReferenceEquals(_cts, cts)) Status = s;
+            }), cts.Token));
+            // Discard a plan made for a folder that is no longer selected.
+            if (cts.IsCancellationRequested || !ReferenceEquals(_cts, cts)
+                || !string.Equals(folder, SaveToFolder.Trim(), StringComparison.OrdinalIgnoreCase))
+                return;
             _plan = plan;
             ToDownloadCount = plan.ToDownload.Count;
             ToLinkCount = plan.FoundInFolder.Count;
@@ -164,16 +204,17 @@ public sealed partial class PlaylistDownloadViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            Status = string.Empty;
+            if (ReferenceEquals(_cts, cts)) Status = string.Empty;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Playlist scan failed");
-            Status = "Scan failed: " + ex.Message;
+            if (ReferenceEquals(_cts, cts)) Status = "Scan failed: " + ex.Message;
         }
         finally
         {
-            IsBusy = false;
+            // A scan replaced by a newer one leaves the busy state to that one.
+            if (ReferenceEquals(_cts, cts) || _cts is null || _cts.IsCancellationRequested) IsBusy = false;
         }
     }
 
@@ -184,7 +225,9 @@ public sealed partial class PlaylistDownloadViewModel : ObservableObject
         _cts?.Cancel();
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
+        _rescanCts?.Cancel();
         IsBusy = true;
+        IsDownloading = true;
         try
         {
             var linked = 0;
@@ -223,7 +266,11 @@ public sealed partial class PlaylistDownloadViewModel : ObservableObject
             if (result is { Failed.Count: > 0 } f)
                 message.Add($"{f.Failed.Count} couldn't be searched (check your connection or zapret) — run Download all again to retry them");
 
-            _notifications.ShowSuccess($"\"{PlaylistName}\"", string.Join(" · ", message) + ".");
+            var text = string.Join(" · ", message) + ".";
+            if ((result?.Queued ?? 0) == 0 && linked == 0)
+                _notifications.ShowWarning($"Nothing was queued from \"{PlaylistName}\"", text);
+            else
+                _notifications.ShowSuccess($"\"{PlaylistName}\"", text);
             return true;
         }
         catch (OperationCanceledException)
@@ -240,9 +287,14 @@ public sealed partial class PlaylistDownloadViewModel : ObservableObject
         finally
         {
             IsBusy = false;
+            IsDownloading = false;
             IsProgressIndeterminate = true;
         }
     }
 
-    public void Cancel() => _cts?.Cancel();
+    public void Cancel()
+    {
+        _rescanCts?.Cancel();
+        _cts?.Cancel();
+    }
 }

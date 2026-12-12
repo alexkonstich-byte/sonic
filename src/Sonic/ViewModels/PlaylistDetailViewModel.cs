@@ -13,6 +13,9 @@ namespace Sonic.ViewModels;
 public sealed partial class PlaylistEntryViewModel(PlaylistEntry entry, int index) : ObservableObject
 {
     public PlaylistEntry Model { get; } = entry;
+
+    // Checked once when the row is created (File.Exists on every binding read was slow for long playlists).
+    private readonly bool _isAvailable = entry.Track is not null && File.Exists(entry.Track.FilePath);
     public int Id => Model.Id;
 
     [ObservableProperty] private int _index = index;
@@ -22,7 +25,7 @@ public sealed partial class PlaylistEntryViewModel(PlaylistEntry entry, int inde
     public string Album => Model.Track?.Album ?? Model.Album ?? string.Empty;
     public string? Artwork => Model.Track?.ArtworkPath ?? Model.ArtworkUrl;
     public string DurationText => Format.Duration(Model.Track?.DurationSeconds ?? Model.DurationSeconds);
-    public bool IsAvailable => Model.Track is not null && File.Exists(Model.Track.FilePath);
+    public bool IsAvailable => _isAvailable;
     public bool IsMissing => !IsAvailable;
 }
 
@@ -106,7 +109,8 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
             var p = await _playlists.GetPlaylistAsync(_playlistId);
             if (p is null)
             {
-                _navigation.NavigateTo(PageKey.Playlists);
+                // The playlist is gone (deleted here or elsewhere): leave without leaving it in the back stack.
+                if (_navigation.Current == PageKey.PlaylistDetail) _navigation.LeaveCurrentPage(PageKey.Playlists);
                 return;
             }
 
@@ -176,7 +180,15 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
     [RelayCommand]
     private async Task RemoveEntryAsync(PlaylistEntryViewModel entry)
     {
-        await _playlists.RemoveEntriesAsync(_playlistId, [entry.Id]);
+        try
+        {
+            await _playlists.RemoveEntriesAsync(_playlistId, [entry.Id]);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Removing a playlist entry failed");
+            _notifications.ShowError("Couldn't remove the song", ex.Message);
+        }
     }
 
     /// <summary>Persists the order after a drag-and-drop reorder in the list.</summary>
@@ -216,6 +228,11 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
             var matched = await _playlists.MatchWithDownloadsAsync(_playlistId);
             _notifications.ShowInfo("Downloaded songs", matched == 0 ? "No new matches were found among the songs you downloaded." : $"{Format.Count(matched, "song")} matched to songs you downloaded.");
         }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Matching downloads failed");
+            _notifications.ShowError("Couldn't match downloaded songs", ex.Message);
+        }
         finally
         {
             IsBusy = false;
@@ -228,7 +245,16 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
         if (ExternalUrl is null) return;
         if (ExternalUrl == Sonic.Core.Services.LikedSongsSyncService.CollectionUrl)
         {
-            await App.GetService<LikedSongsService>().SyncAsync(userInitiated: true);
+            try
+            {
+                await App.GetService<LikedSongsService>().SyncAsync(userInitiated: true);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Liked songs sync failed");
+                await _dialogs.ShowErrorAsync("Couldn't refresh from Spotify", ex.Message);
+            }
+
             return;
         }
 
@@ -241,6 +267,16 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
         }
         catch (SpotifyException ex)
         {
+            await _dialogs.ShowErrorAsync("Couldn't refresh from Spotify", ex.Message);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning(ex, "Spotify refresh failed");
+            await _dialogs.ShowErrorAsync("Couldn't refresh from Spotify", "Spotify couldn't be reached. Check your internet connection (or VPN/zapret) and try again.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Spotify refresh failed");
             await _dialogs.ShowErrorAsync("Couldn't refresh from Spotify", ex.Message);
         }
         finally
@@ -292,8 +328,24 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
     {
         if (!await _dialogs.ConfirmAsync("Delete playlist?", $"\"{Name}\" will be deleted. Downloaded files are not deleted.", "Delete", destructive: true))
             return;
-        await _playlists.DeleteAsync(_playlistId);
-        _navigation.NavigateTo(PageKey.Playlists);
+        _suppressReload = true; // the PlaylistsChanged reload would find nothing and navigate on its own
+        try
+        {
+            await _playlists.DeleteAsync(_playlistId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Deleting the playlist failed");
+            await _dialogs.ShowErrorAsync("Couldn't delete the playlist", ex.Message);
+            return;
+        }
+        finally
+        {
+            _suppressReload = false;
+        }
+
+        // Go back (or to Playlists) and drop this page from the history so Back doesn't return to a deleted playlist.
+        _navigation.LeaveCurrentPage(PageKey.Playlists);
     }
 
 }

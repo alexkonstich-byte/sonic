@@ -165,7 +165,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <CheckBox MinWidth="0" AutomationProperties.Name="{x:Bind Input}" IsChecked="{x:Bind IsSelected, Mode=TwoWay}" />
-                            <TextBlock Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Index}" />
+                            <TextBlock Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Index, Mode=OneWay}" />
                             <TextBlock Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource ItemTitleTextStyle}" Text="{x:Bind Input}" ToolTipService.ToolTip="{x:Bind Input}" />
                             <FontIcon Grid.Column="3" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" Glyph="&#xE72A;" />
                             <controls:ArtworkImage
