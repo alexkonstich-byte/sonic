@@ -170,7 +170,7 @@ public sealed class PlaylistService(
         Raise();
     }
 
-    public async Task ExportM3uAsync(int playlistId, string destinationPath, CancellationToken cancellationToken = default)
+    public async Task ExportM3uAsync(int playlistId, string destinationPath, CancellationToken cancellationToken = default, bool onlyInFolder = false)
     {
         var playlist = await playlists.GetWithEntriesAsync(playlistId, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The playlist no longer exists.");
@@ -181,6 +181,7 @@ public sealed class PlaylistService(
         foreach (var e in playlist.Entries.OrderBy(e => e.Position))
         {
             if (e.Track is null || !File.Exists(e.Track.FilePath)) continue;
+            if (onlyInFolder && !FileNameHelper.IsInFolder(e.Track.FilePath, baseDir)) continue;
             var artist = e.Track.Artist ?? e.Artist ?? string.Empty;
             sb.AppendLine($"#EXTINF:{(int)Math.Round(e.Track.DurationSeconds)},{artist} - {e.Track.Title}");
             // Paths next to the playlist file are written relative, so the folder can be copied to a phone or a stick.

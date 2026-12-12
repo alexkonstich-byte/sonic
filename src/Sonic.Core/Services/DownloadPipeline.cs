@@ -54,7 +54,7 @@ public sealed class DownloadPipeline(
             {
                 try
                 {
-                    await playlists.ExportM3uAsync(playlistId, path, CancellationToken.None).ConfigureAwait(false);
+                    await playlists.ExportM3uAsync(playlistId, path, CancellationToken.None, onlyInFolder: true).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {

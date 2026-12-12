@@ -31,7 +31,8 @@ public interface IPlaylistService
 
     Task LinkEntryAsync(int entryId, int trackId, CancellationToken cancellationToken = default);
 
-    Task ExportM3uAsync(int playlistId, string destinationPath, CancellationToken cancellationToken = default);
+    /// <param name="onlyInFolder">List only songs saved in the playlist file's own folder (the file Sonic keeps next to downloaded songs).</param>
+    Task ExportM3uAsync(int playlistId, string destinationPath, CancellationToken cancellationToken = default, bool onlyInFolder = false);
 }
 
 public sealed record PlaylistSummary(

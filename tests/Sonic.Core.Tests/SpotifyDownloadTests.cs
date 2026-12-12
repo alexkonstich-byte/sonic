@@ -104,7 +104,7 @@ public class SpotifyDownloadTests
         public Task ReorderAsync(int playlistId, IReadOnlyList<int> orderedEntryIds, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<int> MatchWithDownloadsAsync(int playlistId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task LinkEntryAsync(int entryId, int trackId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task ExportM3uAsync(int playlistId, string destinationPath, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task ExportM3uAsync(int playlistId, string destinationPath, CancellationToken cancellationToken = default, bool onlyInFolder = false) => throw new NotSupportedException();
     }
 
     private sealed class FakePlaylistDownloads : IPlaylistDownloadService
