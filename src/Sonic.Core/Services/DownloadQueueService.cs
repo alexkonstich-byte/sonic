@@ -12,7 +12,7 @@ namespace Sonic.Core.Services;
 /// </summary>
 public sealed class DownloadQueueService : IDownloadQueueService
 {
-    private static readonly TimeSpan ProgressThrottle = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan ProgressThrottle = TimeSpan.FromMilliseconds(250);
 
     private readonly IDownloadPipeline _pipeline;
     private readonly IDownloadRepository _repository;
@@ -248,6 +248,17 @@ public sealed class DownloadQueueService : IDownloadQueueService
                     .OfType<string>()
                     .GroupBy(k => k, StringComparer.Ordinal)
                     .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+                // Waiting items per sequence (null key = not in a sequence), counted once per pass instead of per item.
+                var waitingBySequence = new Dictionary<string, int>(StringComparer.Ordinal);
+                var waitingTotal = 0;
+                foreach (var w in _items)
+                {
+                    if (w.Status != DownloadStatus.Queued || _running.ContainsKey(w.Id)) continue;
+                    waitingTotal++;
+                    var k = w.SequenceKey ?? string.Empty;
+                    waitingBySequence[k] = waitingBySequence.GetValueOrDefault(k) + 1;
+                }
+
                 DownloadItem? next = null;
                 foreach (var candidate in _items)
                 {
@@ -255,8 +266,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
                     if (candidate.SequenceKey is { } key)
                     {
                         if (blockedSequences.Contains(key)) continue;
-                        var othersWaiting = _items.Any(i => i.Status == DownloadStatus.Queued && !_running.ContainsKey(i.Id)
-                                                            && !string.Equals(i.SequenceKey, key, StringComparison.Ordinal));
+                        var othersWaiting = waitingTotal > waitingBySequence.GetValueOrDefault(key);
                         var limit = othersWaiting ? Math.Max(1, max - 1) : max;
                         if (runningBySequence.GetValueOrDefault(key) >= limit) continue;
                     }

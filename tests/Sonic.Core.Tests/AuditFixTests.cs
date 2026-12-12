@@ -105,4 +105,13 @@ public class AuditFixTests
     [InlineData(@"C:\Downloads\Sonic\a.mp3", @"C:\Downloads\music", false)]
     public void Knows_whether_a_file_is_in_a_folder(string path, string folder, bool expected) =>
         Assert.Equal(expected, FileNameHelper.IsInFolder(path, folder));
+
+    [Fact]
+    public void Reads_jpeg_size_from_the_header()
+    {
+        // SOI, APP0 (length 4, 2 payload bytes), SOF0 640x480, then padding.
+        byte[] jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x01, 0xE0, 0x02, 0x80, 0x03, 0, 0, 0, 0, 0, 0, 0, 0];
+        Assert.Equal((640, 480), ImageInfo.JpegSize(jpeg));
+        Assert.Null(ImageInfo.JpegSize([0x89, 0x50, 0x4E, 0x47]));
+    }
 }

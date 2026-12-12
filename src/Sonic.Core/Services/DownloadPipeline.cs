@@ -21,6 +21,53 @@ public sealed class DownloadPipeline(
     /// <summary>Downloads running side by side must not write the same .m3u8 at once.</summary>
     private static readonly SemaphoreSlim PlaylistFileGate = new(1, 1);
 
+    private readonly Dictionary<string, int> _pendingPlaylistFiles = new(StringComparer.OrdinalIgnoreCase);
+    private Timer? _playlistFileTimer;
+
+    /// <summary>
+    /// Asks for the playlist file to be rewritten. Songs of one playlist finish seconds apart, so writes are
+    /// coalesced: the file is written once, 2 s after the last song that changed it.
+    /// </summary>
+    private void RequestPlaylistFile(string path, int playlistId)
+    {
+        lock (_pendingPlaylistFiles)
+        {
+            _pendingPlaylistFiles[path] = playlistId;
+            _playlistFileTimer ??= new Timer(_ => _ = WritePendingPlaylistFilesAsync());
+            _playlistFileTimer.Change(TimeSpan.FromSeconds(2), Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private async Task WritePendingPlaylistFilesAsync()
+    {
+        List<KeyValuePair<string, int>> pending;
+        lock (_pendingPlaylistFiles)
+        {
+            pending = [.. _pendingPlaylistFiles];
+            _pendingPlaylistFiles.Clear();
+        }
+
+        await PlaylistFileGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            foreach (var (path, playlistId) in pending)
+            {
+                try
+                {
+                    await playlists.ExportM3uAsync(playlistId, path, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Couldn't update the playlist file {Path}", path);
+                }
+            }
+        }
+        finally
+        {
+            PlaylistFileGate.Release();
+        }
+    }
+
     private string GetWorkDirectory(Guid id) => Path.Combine(paths.TempDirectory, id.ToString("N"));
 
     public void DeleteOrphanWorkingData(IReadOnlyCollection<Guid> keep)
@@ -85,7 +132,9 @@ public sealed class DownloadPipeline(
             Url = item.Url,
             WorkingDirectory = work,
             FormatSelector = BuildFormatSelector(item),
-            WriteThumbnail = s.EmbedArtwork,
+            // With a catalog cover (Spotify) the video thumbnail is only a fallback, fetched later if ever needed:
+            // skipping it saves a download and an FFmpeg run inside yt-dlp for every song.
+            WriteThumbnail = s.EmbedArtwork && item.Hints?.ArtworkUrl is null,
             ExtraArguments = NetworkOptions.DownloadArguments(s, MediaKind.Audio).ToList(),
         }, new SyncProgress<YtDlpProgress>(p =>
         {
@@ -177,19 +226,7 @@ public sealed class DownloadPipeline(
                 if (item.Hints is { PlaylistId: { } playlistId, PlaylistName: { Length: > 0 } playlistName })
                 {
                     var m3u = Path.Combine(item.OutputDirectory, FileNameHelper.SanitizeSegment(playlistName) + ".m3u8");
-                    await PlaylistFileGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                    try
-                    {
-                        await playlists.ExportM3uAsync(playlistId, m3u, CancellationToken.None).ConfigureAwait(false);
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-                    {
-                        logger.LogWarning(ex, "Couldn't update the playlist file {Path}", m3u);
-                    }
-                    finally
-                    {
-                        PlaylistFileGate.Release();
-                    }
+                    RequestPlaylistFile(m3u, playlistId);
                 }
             }
         }
@@ -453,8 +490,22 @@ public sealed class DownloadPipeline(
             {
                 source = thumbnailPath;
             }
+            else if (item.ThumbnailUrl is { } thumbUrl && await DownloadHintArtworkAsync(thumbUrl, work, ct).ConfigureAwait(false) is { } thumb)
+            {
+                // The thumbnail wasn't written by yt-dlp (a catalog cover was expected): fetch it now.
+                source = thumb;
+            }
 
             if (source is null) return;
+            // A catalog cover that is already a square JPEG of a sensible size is used as is (no FFmpeg run).
+            var bytes = await File.ReadAllBytesAsync(source, ct).ConfigureAwait(false);
+            if (isAlbumArt && ImageInfo.JpegSize(bytes) is { } size && size.Width == size.Height && size.Width is >= 300 and <= 1600)
+            {
+                tags.Artwork = bytes;
+                tags.ArtworkMimeType = "image/jpeg";
+                return;
+            }
+
             var cover = await ffmpeg.PrepareArtworkAsync(source, Path.Combine(work, "cover-final.jpg"), crop && !isAlbumArt, ct).ConfigureAwait(false);
             tags.Artwork = await File.ReadAllBytesAsync(cover, ct).ConfigureAwait(false);
             tags.ArtworkMimeType = "image/jpeg";

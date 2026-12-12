@@ -880,7 +880,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     }
 
     /// <summary>Concurrent full reads of playlist entries; low enough not to look like a flood to the site.</summary>
-    private const int DetailsParallelism = 3;
+    private const int DetailsParallelism = 6;
 
     private void CancelEntryDetails()
     {

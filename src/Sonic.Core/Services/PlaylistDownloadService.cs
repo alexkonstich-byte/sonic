@@ -121,7 +121,8 @@ public sealed partial class PlaylistDownloadService(
     IDownloadQueueService queue,
     ILogger<PlaylistDownloadService> logger) : IPlaylistDownloadService
 {
-    private const int SearchParallelism = 3;
+    /// <summary>YouTube searches running at once while a playlist is being queued.</summary>
+    private const int SearchParallelism = 8;
     private const int SearchResults = 8;
     private static readonly string[] UnwantedWords = ["karaoke", "cover", "instrumental", "8d", "slowed", "sped up", "nightcore", "reverb", "live"];
 
