@@ -29,6 +29,9 @@ public class DownloadItem
     public MetadataHints? Hints { get; set; }
     public int? PlaylistEntryId { get; set; }
 
+    /// <summary>Items sharing this key download one at a time, in the order they were queued (playlist order).</summary>
+    public string? SequenceKey { get; set; }
+
     public DownloadStatus Status { get; set; }
     public double Progress { get; set; }
     public long? TotalBytes { get; set; }

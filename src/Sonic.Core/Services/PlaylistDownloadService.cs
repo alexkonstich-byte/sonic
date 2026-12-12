@@ -31,7 +31,8 @@ public sealed class PlaylistDownloadPlan
 }
 
 /// <param name="NumberByPosition">Prefix file names with the song's position in the playlist ("01 - Artist - Title").</param>
-public sealed record PlaylistDownloadOptions(string Folder, AudioFormat Format, AudioQuality Quality, string FilenameTemplate, bool NumberByPosition = false);
+/// <param name="InOrder">Download the songs one at a time, top of the playlist first.</param>
+public sealed record PlaylistDownloadOptions(string Folder, AudioFormat Format, AudioQuality Quality, string FilenameTemplate, bool NumberByPosition = false, bool InOrder = false);
 
 /// <param name="NotFound">YouTube had no matching upload.</param>
 /// <param name="Failed">The search itself failed (network, YouTube blocked…); worth trying again later.</param>
@@ -223,6 +224,7 @@ public sealed class PlaylistDownloadService(
         // Searches run in parallel, but each song is queued only after the one before it, so downloads start in
         // playlist order. A song that isn't found doesn't hold up the rest.
         var ordered = plan.ToDownload.OrderBy(e => plan.Numbers.GetValueOrDefault(e.Id, int.MaxValue)).ToList();
+        var sequenceKey = options.InOrder ? DownloadSequence.NewKey($"playlist-{plan.PlaylistId}") : null;
         var previous = Task.CompletedTask;
         var tasks = new List<Task>(ordered.Count);
         foreach (var entry in ordered)
@@ -281,6 +283,7 @@ public sealed class PlaylistDownloadService(
                     ThumbnailUrl = entry.ArtworkUrl ?? best.ThumbnailUrl,
                     DurationSeconds = best.DurationSeconds,
                     PlaylistEntryId = entry.Id,
+                    SequenceKey = sequenceKey,
                     OutputDirectory = options.Folder,
                     FilenameTemplate = template,
                     Format = options.Format,

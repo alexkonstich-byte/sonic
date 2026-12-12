@@ -159,8 +159,14 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
         _selectedFormat = Options.Find(Options.Formats, s.DefaultFormat);
         _selectedVideoQuality = Options.PickHeight(Options.StandardVideoQualities, s.DefaultVideoMaxHeight);
         _recentFolders = s.RecentFolders.ToList();
+        _downloadInOrder = s.DownloadPlaylistsInOrder;
         ApplyDefaultFolder();
     }
+
+    /// <summary>Download the list one item at a time, top first (shared with playlists).</summary>
+    [ObservableProperty] private bool _downloadInOrder;
+
+    partial void OnDownloadInOrderChanged(bool value) => _ = settings.UpdateAsync(s => s.DownloadPlaylistsInOrder = value);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FolderError), nameof(HasFolderError))]
@@ -429,6 +435,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
             var video = kind == MediaKind.Video ? settings.Current.CreateDefaultVideoOptions() : null;
             if (video is not null) video.MaxHeight = SelectedVideoQuality.Value;
 
+            var sequenceKey = DownloadInOrder ? DownloadSequence.NewKey("list") : null;
             for (var n = 0; n < ready.Count; n++)
             {
                 var item = ready[n];
@@ -449,6 +456,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
                     Format = SelectedFormat.Value,
                     Hints = hints,
                     PlaylistEntryId = entries?[n].Id,
+                    SequenceKey = sequenceKey,
                 });
                 QueuedCount++;
             }

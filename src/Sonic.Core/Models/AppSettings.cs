@@ -28,6 +28,9 @@ public sealed class AppSettings
     /// <summary>"Download all" names files by playlist position ("01 - Artist - Title"). Remembered from the dialog.</summary>
     public bool NumberPlaylistDownloads { get; set; }
 
+    /// <summary>Playlists download one song at a time from the top, so they finish (and land in the folder) in order.</summary>
+    public bool DownloadPlaylistsInOrder { get; set; }
+
     /// <summary>Pause downloads while a Steam game is running.</summary>
     public bool PauseWhileGaming { get; set; } = true;
 

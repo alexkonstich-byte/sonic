@@ -18,6 +18,9 @@ public sealed class DownloadRequest
     public string? OutputDirectory { get; init; }
     public MetadataHints? Hints { get; init; }
     public int? PlaylistEntryId { get; init; }
+
+    /// <summary>Items sharing this key download one at a time, in the order they were queued (playlist order).</summary>
+    public string? SequenceKey { get; init; }
 }
 
 public enum DownloadChangeKind

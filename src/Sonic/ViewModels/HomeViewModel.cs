@@ -378,8 +378,9 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         };
     }
 
-    private DownloadRequest CreateRequest(MediaInfo info, string? title, string? artist) => new()
+    private DownloadRequest CreateRequest(MediaInfo info, string? title, string? artist, string? sequenceKey = null) => new()
     {
+        SequenceKey = sequenceKey,
         Url = info.Url,
         Kind = IsVideoMode ? MediaKind.Video : MediaKind.Audio,
         Video = IsVideoMode ? BuildVideoOptions() : null,
@@ -402,6 +403,18 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
     /// <summary>A Spotify link with several songs (not a single song), where numbering files makes sense.</summary>
     public bool IsSpotifySongList => IsSpotifyUrl && SpotifyLinkKind != "track";
+
+    /// <summary>Playlists download one item at a time, top first (shared with Download all and Download a list).</summary>
+    public bool DownloadInOrder
+    {
+        get => _settings.Current.DownloadPlaylistsInOrder;
+        set
+        {
+            if (value == DownloadInOrder) return;
+            _ = _settings.UpdateAsync(s => s.DownloadPlaylistsInOrder = value);
+            OnPropertyChanged();
+        }
+    }
 
     /// <summary>Spotify playlists: name files "01 - Artist - Title" in playlist order (shared with Download all).</summary>
     public bool NumberPlaylistFiles
@@ -659,7 +672,8 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
             IsVideoMode ? _settings.Current.DefaultFormat : SelectedFormat.Value,
             IsVideoMode ? _settings.Current.DefaultQuality : SelectedQuality.Value,
             template,
-            NumberPlaylistFiles);
+            NumberPlaylistFiles,
+            DownloadInOrder);
 
         _analyzeCts?.Cancel();
         _analyzeCts = new CancellationTokenSource();
@@ -848,11 +862,12 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         }
 
         var added = 0;
+        var sequenceKey = DownloadInOrder ? DownloadSequence.NewKey("playlist") : null;
         foreach (var item in selected)
         {
             try
             {
-                await _queue.EnqueueAsync(CreateRequest(item.Info, item.Info.Title, item.Info.DisplayArtist));
+                await _queue.EnqueueAsync(CreateRequest(item.Info, item.Info.Title, item.Info.DisplayArtist, sequenceKey));
                 added++;
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)

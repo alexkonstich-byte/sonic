@@ -175,6 +175,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
             FilenameTemplate = template.Trim(),
             Hints = request.Hints,
             PlaylistEntryId = request.PlaylistEntryId,
+            SequenceKey = request.SequenceKey,
             Status = DownloadStatus.Queued,
             StageText = "Queued",
         };
@@ -219,10 +220,17 @@ public sealed class DownloadQueueService : IDownloadQueueService
             DateTime? nextRetry = null;
             while (_running.Count < max)
             {
+                // A sequence (a playlist downloaded in order) runs one item at a time: busy while one of its items
+                // runs or its earliest item waits to retry, so later items never overtake earlier ones.
+                var busySequences = _running.Keys
+                    .Select(id => _items.FirstOrDefault(i => i.Id == id)?.SequenceKey)
+                    .OfType<string>()
+                    .ToHashSet(StringComparer.Ordinal);
                 DownloadItem? next = null;
                 foreach (var candidate in _items)
                 {
                     if (candidate.Status != DownloadStatus.Queued || _running.ContainsKey(candidate.Id)) continue;
+                    if (candidate.SequenceKey is { } key && !busySequences.Add(key)) continue;
                     if (_retryAfter.TryGetValue(candidate.Id, out var after) && after > now)
                     {
                         nextRetry = nextRetry is null || after < nextRetry ? after : nextRetry;
