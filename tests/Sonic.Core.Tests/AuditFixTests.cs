@@ -114,4 +114,12 @@ public class AuditFixTests
         Assert.Equal((640, 480), ImageInfo.JpegSize(jpeg));
         Assert.Null(ImageInfo.JpegSize([0x89, 0x50, 0x4E, 0x47]));
     }
+
+    [Fact]
+    public void A_dropped_tls_connection_is_a_retryable_network_error()
+    {
+        var (message, retryable) = YtDlpOutputParser.Describe("ERROR: [youtube] abc: Unable to download API page: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1085)");
+        Assert.Equal(YtDlpOutputParser.NetworkErrorMessage, message);
+        Assert.True(retryable);
+    }
 }

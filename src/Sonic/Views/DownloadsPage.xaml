@@ -20,6 +20,22 @@
             <TextBlock Style="{StaticResource PageSubtitleTextStyle}">
                 <Run Text="{x:Bind vm:ShellViewModel.ActiveDownloadsText(ViewModel.Store.ActiveCount), Mode=OneWay}" /><Run Text=" · " /><Run Text="{x:Bind ViewModel.ConcurrencyText, Mode=OneWay}" />
             </TextBlock>
+            <Grid Visibility="{x:Bind helpers:Bind.VisibleIfPositive(ViewModel.Store.ActiveCount), Mode=OneWay}">
+                <Border
+                    Margin="0,16,0,0"
+                    Padding="20,16"
+                    Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="8">
+                        <Grid>
+                            <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind ViewModel.Store.ProgressTitle, Mode=OneWay}" />
+                            <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind helpers:Bind.Percent(ViewModel.Store.ProgressPercent), Mode=OneWay}" />
+                        </Grid>
+                        <ProgressBar Maximum="100" Value="{x:Bind ViewModel.Store.ProgressPercent, Mode=OneWay}" />
+                        <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind ViewModel.Store.ProgressDetails, Mode=OneWay}" />
+                        <TextBlock Foreground="{ThemeResource SystemFillColorCautionBrush}" Text="{x:Bind ViewModel.Store.HoldText, Mode=OneWay}" TextWrapping="Wrap" Visibility="{x:Bind ViewModel.Store.IsHeld, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
         </StackPanel>
 
         <InfoBar

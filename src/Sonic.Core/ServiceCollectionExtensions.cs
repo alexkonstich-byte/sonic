@@ -56,6 +56,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ISpotifyDownloadService, SpotifyDownloadService>();
         services.AddSingleton<ILikedSongsSyncService, LikedSongsSyncService>();
         services.AddSingleton<IDownloadPipeline, DownloadPipeline>();
+        services.AddSingleton<IConnectivityProbe, ConnectivityProbe>();
         services.AddSingleton<IDownloadQueueService, DownloadQueueService>();
         return services;
     }

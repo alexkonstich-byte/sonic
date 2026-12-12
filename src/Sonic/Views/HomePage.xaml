@@ -648,6 +648,20 @@
                         CommandParameter="Downloads"
                         Content="View all" />
                 </Grid>
+                <Border
+                    Margin="0,4,0,12"
+                    Padding="20,16"
+                    Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="8">
+                        <Grid>
+                            <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="{x:Bind ViewModel.Downloads.ProgressTitle, Mode=OneWay}" />
+                            <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind helpers:Bind.Percent(ViewModel.Downloads.ProgressPercent), Mode=OneWay}" />
+                        </Grid>
+                        <ProgressBar Maximum="100" Value="{x:Bind ViewModel.Downloads.ProgressPercent, Mode=OneWay}" />
+                        <TextBlock Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{x:Bind ViewModel.Downloads.ProgressDetails, Mode=OneWay}" />
+                        <TextBlock Foreground="{ThemeResource SystemFillColorCautionBrush}" Text="{x:Bind ViewModel.Downloads.HoldText, Mode=OneWay}" TextWrapping="Wrap" Visibility="{x:Bind ViewModel.Downloads.IsHeld, Mode=OneWay}" />
+                    </StackPanel>
+                </Border>
                 <ItemsRepeater ItemsSource="{x:Bind ViewModel.Downloads.ActiveItems}">
                     <ItemsRepeater.ItemTemplate>
                         <DataTemplate x:DataType="vm:DownloadItemViewModel">

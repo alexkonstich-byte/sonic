@@ -19,6 +19,12 @@ public static class Bind
 
     public static Visibility VisibleIfPositive(int value) => value > 0 ? Visibility.Visible : Visibility.Collapsed;
 
+    /// <summary>"· text" for status bar parts, empty for none.</summary>
+    public static string Dot(string? text) => string.IsNullOrEmpty(text) ? string.Empty : "· " + text;
+
+    /// <summary>0–100 as "37%".</summary>
+    public static string Percent(double value) => $"{Math.Floor(value):0}%";
+
     public static bool Not(bool value) => !value;
 
     public static bool IsTextNotEmpty(string? value) => !string.IsNullOrWhiteSpace(value);

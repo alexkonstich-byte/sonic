@@ -30,7 +30,16 @@ public sealed partial class DownloadsStore : ObservableObject
         _dialogs = dialogs;
         _notifications = notifications;
         queue.Changed += (_, e) => dispatcher.Post(() => Apply(e));
+        queue.HoldChanged += (_, _) => dispatcher.Post(() => HoldText = queue.HoldReason);
+        HoldText = queue.HoldReason;
     }
+
+    /// <summary>Why nothing is downloading right now (no internet, a game is running), or null.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsHeld))]
+    private string? _holdText;
+
+    public bool IsHeld => HoldText is not null;
 
     /// <summary>All queue items, newest first.</summary>
     public ObservableCollection<DownloadItemViewModel> Items { get; } = [];
@@ -42,19 +51,30 @@ public sealed partial class DownloadsStore : ObservableObject
     [ObservableProperty] private int _runningCount;
     [ObservableProperty] private int _finishedCount;
     [ObservableProperty] private int _failedCount;
+    [ObservableProperty] private int _completedCount;
+
+    /// <summary>Share of the current list that is done (downloaded, skipped or failed), 0–100.</summary>
+    [ObservableProperty] private double _progressPercent;
+
+    /// <summary>"245 of 672 downloaded" for the list in the queue.</summary>
+    [ObservableProperty] private string _progressTitle = string.Empty;
+
+    /// <summary>"427 left · 8 at a time · 3 failed".</summary>
+    [ObservableProperty] private string _progressDetails = string.Empty;
 
     /// <summary>Which counters an item currently contributes to; kept so counts can be maintained incrementally.</summary>
-    private readonly record struct Flags(bool Active, bool Running, bool Finished, bool Failed)
+    private readonly record struct Flags(bool Active, bool Running, bool Finished, bool Failed, bool Completed)
     {
         public static Flags Of(DownloadItemViewModel vm) => new(
             vm.IsActive,
             vm.IsRunning,
             vm.Status is DownloadStatus.Completed or DownloadStatus.Skipped or DownloadStatus.Canceled or DownloadStatus.Failed,
-            vm.IsFailed);
+            vm.IsFailed,
+            vm.Status is DownloadStatus.Completed or DownloadStatus.Skipped);
     }
 
     private readonly Dictionary<Guid, Flags> _flags = [];
-    private int _active, _running, _finished, _failed;
+    private int _active, _running, _finished, _failed, _completed;
     private DispatcherQueueTimer? _syncTimer;
     private bool _syncPending;
 
@@ -64,6 +84,7 @@ public sealed partial class DownloadsStore : ObservableObject
         if (f.Running) _running += sign;
         if (f.Finished) _finished += sign;
         if (f.Failed) _failed += sign;
+        if (f.Completed) _completed += sign;
     }
 
     private void Track(DownloadItemViewModel vm)
@@ -174,5 +195,14 @@ public sealed partial class DownloadsStore : ObservableObject
         RunningCount = _running;
         FinishedCount = _finished;
         FailedCount = _failed;
+        CompletedCount = _completed;
+
+        var total = _completed + _failed + _active;
+        ProgressPercent = total == 0 ? 0 : 100.0 * (_completed + _failed) / total;
+        ProgressTitle = $"{_completed:N0} of {total:N0} downloaded";
+        var parts = new List<string> { _active == 0 ? "All done" : $"{_active:N0} left" };
+        if (_running > 0) parts.Add($"{_running} downloading now");
+        if (_failed > 0) parts.Add(_failed == 1 ? "1 failed" : $"{_failed:N0} failed");
+        ProgressDetails = string.Join(" · ", parts);
     }
 }

@@ -30,7 +30,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
 
     private string? _holdReason;
 
-    public string? HoldReason => _holdReason;
+    public string? HoldReason => _holdReason ?? (_offline ? OfflineReason : null);
 
     public event EventHandler? HoldChanged;
 
@@ -98,12 +98,21 @@ public sealed class DownloadQueueService : IDownloadQueueService
         public Task Task { get; set; } = Task.CompletedTask;
     }
 
+    private readonly IConnectivityProbe? _connectivity;
+
+    /// <summary>True while the computer has no internet: nothing starts, and a watcher resumes the queue when it's back.</summary>
+    private bool _offline;
+
+    internal const string OfflineReason = "Waiting for the internet connection";
+
     public DownloadQueueService(
         IDownloadPipeline pipeline,
         IDownloadRepository repository,
         ISettingsService settings,
-        ILogger<DownloadQueueService> logger)
+        ILogger<DownloadQueueService> logger,
+        IConnectivityProbe? connectivity = null)
     {
+        _connectivity = connectivity;
         _pipeline = pipeline;
         _repository = repository;
         _settings = settings;
@@ -233,7 +242,7 @@ public sealed class DownloadQueueService : IDownloadQueueService
     {
         lock (_lock)
         {
-            if (!_initialized || _shuttingDown || _holdReason is not null) return;
+            if (!_initialized || _shuttingDown || _holdReason is not null || _offline) return;
             var max = _settings.Current.MaxConcurrentDownloads;
             var now = DateTime.UtcNow;
             DateTime? nextRetry = null;
@@ -358,29 +367,44 @@ public sealed class DownloadQueueService : IDownloadQueueService
         }
         catch (Exception ex)
         {
-            var (message, details, retryable) = Describe(ex);
-            var maxRetries = _settings.Current.MaxRetries;
-            if (retryable && item.Attempts <= maxRetries && !_shuttingDown)
+            if (IsNetworkError(ex) && !_shuttingDown && _connectivity is not null
+                && !await _connectivity.IsOnlineAsync().ConfigureAwait(false))
             {
-                // Rate limits and bot checks need a real pause; other errors retry quickly.
-                var throttled = message.Contains("429", StringComparison.Ordinal) || message.Contains("Too Many", StringComparison.OrdinalIgnoreCase)
-                                || message.Contains("not a bot", StringComparison.OrdinalIgnoreCase) || message.Contains("rate limit", StringComparison.OrdinalIgnoreCase);
-                var delay = throttled ? TimeSpan.FromSeconds(30 * Math.Pow(3, item.Attempts - 1)) : TimeSpan.FromSeconds(5 * item.Attempts);
-                _logger.LogWarning(ex, "Download failed (attempt {Attempt}), retrying in {Delay}s: {Url}", item.Attempts, delay.TotalSeconds, item.Url);
+                // No internet at all (VPN dropped, Wi-Fi gone): not this song's fault. It waits in the queue without
+                // using up a retry, and the whole queue continues once the connection is back.
+                _logger.LogWarning("No internet connection while downloading {Url}; the queue waits for it", item.Url);
                 item.Status = DownloadStatus.Queued;
-                item.StageText = $"Retrying in {delay.TotalSeconds:0}s";
-                item.ErrorMessage = message;
-                lock (_lock) _retryAfter[item.Id] = DateTime.UtcNow + delay;
+                item.StageText = OfflineReason;
+                item.ErrorMessage = null;
+                item.Attempts = Math.Max(0, item.Attempts - 1);
+                GoOffline();
             }
             else
             {
-                _logger.LogError(ex, "Download failed: {Url}", item.Url);
-                item.Status = DownloadStatus.Failed;
-                item.StageText = null;
-                item.ErrorMessage = message;
-                item.ErrorDetails = details;
-                item.CompletedAt = DateTime.UtcNow;
-                finished = true;
+                var (message, details, retryable) = Describe(ex);
+                var maxRetries = _settings.Current.MaxRetries;
+                if (retryable && item.Attempts <= maxRetries && !_shuttingDown)
+                {
+                    // Rate limits and bot checks need a real pause; other errors retry quickly.
+                    var throttled = message.Contains("429", StringComparison.Ordinal) || message.Contains("Too Many", StringComparison.OrdinalIgnoreCase)
+                                    || message.Contains("not a bot", StringComparison.OrdinalIgnoreCase) || message.Contains("rate limit", StringComparison.OrdinalIgnoreCase);
+                    var delay = throttled ? TimeSpan.FromSeconds(30 * Math.Pow(3, item.Attempts - 1)) : TimeSpan.FromSeconds(5 * item.Attempts);
+                    _logger.LogWarning(ex, "Download failed (attempt {Attempt}), retrying in {Delay}s: {Url}", item.Attempts, delay.TotalSeconds, item.Url);
+                    item.Status = DownloadStatus.Queued;
+                    item.StageText = $"Retrying in {delay.TotalSeconds:0}s";
+                    item.ErrorMessage = message;
+                    lock (_lock) _retryAfter[item.Id] = DateTime.UtcNow + delay;
+                }
+                else
+                {
+                    _logger.LogError(ex, "Download failed: {Url}", item.Url);
+                    item.Status = DownloadStatus.Failed;
+                    item.StageText = null;
+                    item.ErrorMessage = message;
+                    item.ErrorDetails = details;
+                    item.CompletedAt = DateTime.UtcNow;
+                    finished = true;
+                }
             }
         }
         finally
@@ -404,6 +428,54 @@ public sealed class DownloadQueueService : IDownloadQueueService
             }
 
             Pump();
+        }
+    }
+
+    private static bool IsNetworkError(Exception ex) => ex switch
+    {
+        YtDlpException y => y.Message == YtDlpOutputParser.NetworkErrorMessage,
+        HttpRequestException => true,
+        IOException { InnerException: System.Net.Sockets.SocketException } => true,
+        _ => false,
+    };
+
+    private void GoOffline()
+    {
+        lock (_lock)
+        {
+            if (_offline) return;
+            _offline = true;
+        }
+
+        _logger.LogInformation("Downloads wait for the internet connection");
+        HoldChanged?.Invoke(this, EventArgs.Empty);
+        _ = WatchConnectionAsync();
+    }
+
+    /// <summary>Checks every 10 s and resumes the queue as soon as the internet answers again.</summary>
+    private async Task WatchConnectionAsync()
+    {
+        while (true)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            if (_shuttingDown) return;
+            bool online;
+            try
+            {
+                online = _connectivity is null || await _connectivity.IsOnlineAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Connectivity check failed");
+                online = false;
+            }
+
+            if (!online) continue;
+            lock (_lock) _offline = false;
+            _logger.LogInformation("Internet connection is back; downloads continue");
+            HoldChanged?.Invoke(this, EventArgs.Empty);
+            Pump();
+            return;
         }
     }
 

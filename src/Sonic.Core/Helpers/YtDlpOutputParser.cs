@@ -6,6 +6,9 @@ namespace Sonic.Core.Helpers;
 /// <summary>Parses the structured lines Sonic asks yt-dlp to print.</summary>
 public static class YtDlpOutputParser
 {
+    /// <summary>The message for a dropped or missing connection; the queue recognises it to wait for the internet.</summary>
+    public const string NetworkErrorMessage = "The connection dropped (internet or VPN). Check your connection; Sonic retries on its own.";
+
     public const string ProgressPrefix = "[sonic-progress]";
     public const string FilePrefix = "[sonic-file]";
 
@@ -131,8 +134,10 @@ public static class YtDlpOutputParser
         if (e.Contains("http error 404")) return ("The page was not found (HTTP 404).", false);
         if (e.Contains("http error 403")) return ("Access was denied by the server (HTTP 403). Updating yt-dlp often fixes this.", true);
         if (e.Contains("http error 429") || e.Contains("too many requests")) return ("The platform is rate limiting requests. Please wait and retry.", true);
-        if (e.Contains("getaddrinfo") || e.Contains("name resolution") || e.Contains("network is unreachable") || e.Contains("connection") || e.Contains("timed out"))
-            return ("A network error occurred. Check your internet connection and retry.", true);
+        if (e.Contains("getaddrinfo") || e.Contains("name resolution") || e.Contains("network is unreachable") || e.Contains("connection") || e.Contains("timed out")
+            || e.Contains("ssl:") || e.Contains("sslerror") || e.Contains("eof occurred") || e.Contains("unable to download api page")
+            || e.Contains("remote end closed") || e.Contains("handshake"))
+            return (NetworkErrorMessage, true);
         if (e.Contains("requested format is not available")) return ("No audio format is available for this item.", false);
         if (e.Contains("ffmpeg") && e.Contains("not found")) return ("FFmpeg was not found. Install it from Settings › Integrations.", false);
         if (e.Contains("no space left")) return ("The disk is full.", false);
