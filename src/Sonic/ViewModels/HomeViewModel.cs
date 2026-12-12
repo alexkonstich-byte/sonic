@@ -296,7 +296,8 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
             return;
         }
 
-        var info = Analysis is { IsPlaylist: false } single ? single : Analysis?.Entries.FirstOrDefault();
+        // For a playlist, the first row: its details may have been loaded in full since the analysis.
+        var info = Analysis is { IsPlaylist: false } single ? single : PlaylistItems.FirstOrDefault()?.Info ?? Analysis?.Entries.FirstOrDefault();
         var title = info?.Title ?? "Example title";
         var uploader = info?.Uploader ?? "Channel";
         if (kind == MediaKind.Video)
@@ -434,7 +435,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     public bool IsSingleItem => Analysis is { IsPlaylist: false };
     public string AnalysisTitle => Analysis?.Title ?? string.Empty;
     public string AnalysisSubtitle => Analysis?.DisplayArtist ?? string.Empty;
-    public string? AnalysisThumbnail => Analysis?.ThumbnailUrl ?? Analysis?.Entries.FirstOrDefault()?.ThumbnailUrl;
+    public string? AnalysisThumbnail => Analysis?.ThumbnailUrl ?? PlaylistItems.FirstOrDefault(p => p.Info.ThumbnailUrl is not null)?.Info.ThumbnailUrl;
     public string AnalysisDuration => Analysis?.DurationSeconds is > 0 ? Format.Duration(Analysis.DurationSeconds) : string.Empty;
     public string AnalysisPlatform => Analysis is null ? string.Empty : SourceDetector.GetDisplayName(Analysis.Source);
     public string AnalysisPlatformGlyph => Glyphs.ForSource(Analysis?.Source ?? SourcePlatform.Unknown);
@@ -758,7 +759,13 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
                     _dispatcher.Post(() =>
                     {
                         if (token.IsCancellationRequested) return;
-                        if (full is { IsPlaylist: false }) item.Info = full;
+                        if (full is { IsPlaylist: false })
+                        {
+                            item.Info = full;
+                            if (ReferenceEquals(item, PlaylistItems.FirstOrDefault())) UpdatePreview();
+                            if (Analysis?.ThumbnailUrl is null) OnPropertyChanged(nameof(AnalysisThumbnail));
+                        }
+
                         item.IsLoadingDetails = false;
                     });
                 }).ConfigureAwait(false);

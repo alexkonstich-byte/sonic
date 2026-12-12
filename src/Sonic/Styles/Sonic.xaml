@@ -7,7 +7,8 @@
     <!-- Layout -->
     <Thickness x:Key="PagePadding">36,24,36,24</Thickness>
     <Thickness x:Key="PageHeaderMargin">36,24,36,0</Thickness>
-    <x:Double x:Key="PageMaxWidth">1240</x:Double>
+    <!--  Pages use the whole window: no width cap, so a maximized window shows more.  -->
+    <x:Double x:Key="PageMaxWidth">100000</x:Double>
     <x:Double x:Key="SettingsMaxWidth">1000</x:Double>
     <CornerRadius x:Key="CardCornerRadius">8</CornerRadius>
     <CornerRadius x:Key="ArtworkCornerRadius">6</CornerRadius>

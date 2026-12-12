@@ -511,7 +511,7 @@
                             </HyperlinkButton>
                         </StackPanel>
                         <ListView
-                            MaxHeight="420"
+                            MaxHeight="640"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1"
                             CornerRadius="6"
