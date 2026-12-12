@@ -218,10 +218,11 @@ public partial class App : Application
         var notifications = GetService<IInAppNotificationService>();
         try
         {
-            await GetService<IUiDispatcher>().RunAsync(() => GetService<IZapretAdvisor>().AutoStartAsync());
+            // Tools first: finding them takes a moment, while starting zapret waits for the administrator prompt.
             var dependencies = GetService<IDependencyService>();
             await Task.Run(() => dependencies.RefreshAsync(settings.CheckForToolUpdates));
-            // Installs missing tools automatically and fetches zapret only if YouTube turns out to be blocked.
+            // Installs missing tools automatically, then starts zapret ("Start with Sonic") or fetches it only if
+            // YouTube turns out to be blocked — never while a VPN is on.
             _ = GetService<IUiDispatcher>().RunAsync(() => GetService<IToolSetupService>().RunAsync());
 
             await Task.Run(() => GetService<IDownloadQueueService>().InitializeAsync());

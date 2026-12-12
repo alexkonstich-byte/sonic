@@ -44,6 +44,7 @@ public sealed class ZapretAdvisor(
         {
             var status = zapret.GetStatus();
             if (status.Running) return;
+            if (VpnIsOn()) return;
             if (!status.Installed && !settings.Current.ZapretAutoInstall) return;
             if (status.Installed && !settings.Current.ZapretAutoStart && !settings.Current.ZapretSuggest) return;
 
@@ -96,7 +97,7 @@ public sealed class ZapretAdvisor(
         var source = SourceDetector.Detect(url);
         if (url is not null && source is not (SourcePlatform.YouTube or SourcePlatform.YouTubeMusic)) return false;
         var status = zapret.GetStatus();
-        if (status.Running) return false;
+        if (status.Running || VpnIsOn()) return false;
         if (!status.Installed)
         {
             // Not installed yet: check whether YouTube is really blocked and fetch zapret only then.
@@ -147,11 +148,20 @@ public sealed class ZapretAdvisor(
         }
     }
 
+    /// <summary>With a VPN on, the provider can't block anything and zapret would only break the VPN.</summary>
+    private bool VpnIsOn()
+    {
+        if (VpnDetector.FindActiveAdapter() is not { } adapter) return false;
+        logger.LogInformation("A VPN is on ({Adapter}); zapret is not needed", adapter);
+        return true;
+    }
+
     public async Task AutoStartAsync()
     {
         if (!settings.Current.ZapretAutoStart) return;
         var status = zapret.GetStatus();
         if (!status.Installed || status.Running) return;
+        if (await Task.Run(VpnIsOn)) return;
         logger.LogInformation("Auto-starting zapret");
         await StartWithSavedStrategyAsync();
     }

@@ -40,6 +40,7 @@ public sealed class ToolSetupService(
             ReportMissing();
         }
 
+        await zapret.AutoStartAsync();
         await zapret.EnsureIfBlockedAsync();
     }
 

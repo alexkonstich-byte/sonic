@@ -92,8 +92,9 @@ public sealed partial class DependencyService(
         {
             foreach (var kind in Enum.GetValues<ToolKind>())
             {
+                // A tool already found keeps its state while it's checked again, so nothing flickers to "Checking…".
                 var previous = GetStatus(kind);
-                SetStatus(previous with { State = ToolState.Checking, Message = null });
+                if (!previous.IsUsable) SetStatus(previous with { State = ToolState.Checking, Message = null });
             }
 
             await Task.WhenAll(
@@ -133,6 +134,8 @@ public sealed partial class DependencyService(
             }
 
             var managed = IsSamePath(path, ManagedYtDlp);
+            // Ready right away; the online update check below can take seconds and only refines it.
+            SetStatus(new ToolStatus(ToolKind.YtDlp, ToolState.Ready, path, version, null, managed));
             string? latest = null;
             if (checkForUpdates) latest = await TryGetLatestYtDlpVersionAsync(ct).ConfigureAwait(false);
             var state = latest is not null && VersionHelper.Compare(version, latest) < 0 ? ToolState.UpdateAvailable : ToolState.Ready;
@@ -181,12 +184,13 @@ public sealed partial class DependencyService(
             var rawVersion = match.Groups[1].Value;
             var version = VersionHelper.Extract(rawVersion) is { } v && rawVersion.StartsWith(v, StringComparison.Ordinal) ? v : rawVersion;
             var managed = IsSamePath(Path.GetDirectoryName(path), ManagedFfmpegDir);
+            var message = FfprobePath is null ? "ffprobe was not found next to FFmpeg; Sonic will re-encode instead of copying streams." : null;
+            SetStatus(new ToolStatus(ToolKind.Ffmpeg, ToolState.Ready, path, version, null, managed, message));
             string? latest = null;
             if (checkForUpdates && VersionHelper.Extract(version) is not null)
                 latest = await TryGetTextAsync(FfmpegVersionUrl, ct).ConfigureAwait(false);
             latest = VersionHelper.Extract(latest);
             var state = latest is not null && VersionHelper.Compare(version, latest) < 0 ? ToolState.UpdateAvailable : ToolState.Ready;
-            var message = FfprobePath is null ? "ffprobe was not found next to FFmpeg; Sonic will re-encode instead of copying streams." : null;
             SetStatus(new ToolStatus(ToolKind.Ffmpeg, state, path, version, latest, managed, message));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
