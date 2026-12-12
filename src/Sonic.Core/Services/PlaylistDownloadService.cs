@@ -132,11 +132,9 @@ public sealed partial class PlaylistDownloadService(
 
         progress?.Report("Scanning the folder…");
         var files = await Task.Run(() => ScanFolder(folder, progress, cancellationToken), cancellationToken).ConfigureAwait(false);
+        // Only the chosen folder counts: a playlist downloaded into a new folder gets its own copy of every song,
+        // even when the same songs were downloaded to another folder before.
         var index = new LocalTrackIndex(files);
-        // Songs Sonic downloaded before (in any folder) count too.
-        var downloaded = await trackStore.GetTracksAsync(cancellationToken).ConfigureAwait(false);
-        var downloadedIndex = new LocalTrackIndex(downloaded.Where(t => File.Exists(t.FilePath))
-            .Select(t => new LocalAudioFile(t.FilePath, t.Artist, t.Title, t.DurationSeconds)));
 
         var queuedEntryIds = queue.Items
             .Where(i => i.PlaylistEntryId is not null && i.Status is DownloadStatus.Queued or DownloadStatus.Downloading or DownloadStatus.Converting or DownloadStatus.Tagging or DownloadStatus.Paused)
@@ -148,8 +146,8 @@ public sealed partial class PlaylistDownloadService(
         foreach (var entry in playlist.Entries.OrderBy(e => e.Position))
         {
             plan.Numbers[entry.Id] = ++number;
-            if (entry.Track is { } track && File.Exists(track.FilePath)) plan.AlreadyDownloaded.Add(entry);
-            else if ((index.Find(entry.Artist, entry.Title, entry.DurationSeconds) ?? downloadedIndex.Find(entry.Artist, entry.Title, entry.DurationSeconds)) is { } file)
+            if (entry.Track is { } track && File.Exists(track.FilePath) && FileNameHelper.IsInFolder(track.FilePath, folder)) plan.AlreadyDownloaded.Add(entry);
+            else if (index.Find(entry.Artist, entry.Title, entry.DurationSeconds) is { } file)
                 plan.FoundInFolder.Add(new LocalMatch(entry, file.Path));
             else if (queuedEntryIds.Contains(entry.Id)) plan.AlreadyQueued.Add(entry);
             else plan.ToDownload.Add(entry);

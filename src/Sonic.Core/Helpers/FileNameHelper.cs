@@ -106,6 +106,20 @@ public static partial class FileNameHelper
     /// Puts a playlist number in front of the file name part of a template:
     /// "{artist} - {title}" → "07 - {artist} - {title}", "{album}/{title}" → "{album}/07 - {title}".
     /// </summary>
+    /// <summary>True when <paramref name="path"/> is inside <paramref name="folder"/> or one of its subfolders.</summary>
+    public static bool IsInFolder(string path, string folder)
+    {
+        try
+        {
+            var dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar;
+            return Path.GetFullPath(path).StartsWith(dir, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
     public static string WithNumberPrefix(string template, int number, int digits = 2)
     {
         var prefix = number.ToString(new string('0', Math.Clamp(digits, 1, 6)), System.Globalization.CultureInfo.InvariantCulture) + " - ";

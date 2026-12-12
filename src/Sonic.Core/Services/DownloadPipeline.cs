@@ -350,6 +350,8 @@ public sealed class DownloadPipeline(
         if (string.IsNullOrWhiteSpace(artist) || string.IsNullOrWhiteSpace(title)) return false;
         var existing = await trackStore.FindByKeyAsync(artist, title, ct).ConfigureAwait(false);
         if (existing is null) return false;
+        // A playlist song counts as there only in the playlist's own folder; elsewhere it is downloaded again.
+        if (item.PlaylistEntryId is not null && !FileNameHelper.IsInFolder(existing.FilePath, item.OutputDirectory)) return false;
 
         logger.LogInformation("Skipping {Artist} - {Title}: already downloaded to {Path}", artist, title, existing.FilePath);
         item.Status = DownloadStatus.Skipped;

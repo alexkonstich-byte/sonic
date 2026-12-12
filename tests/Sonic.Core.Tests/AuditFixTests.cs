@@ -97,4 +97,12 @@ public class AuditFixTests
         ]);
         Assert.Equal("https://youtu.be/2", best?.Url);
     }
+
+    [Theory]
+    [InlineData(@"C:\Music\a.mp3", @"C:\Music", true)]
+    [InlineData(@"C:\Music\Sub\a.mp3", @"C:\Music\", true)]
+    [InlineData(@"C:\MusicOld\a.mp3", @"C:\Music", false)]
+    [InlineData(@"C:\Downloads\Sonic\a.mp3", @"C:\Downloads\music", false)]
+    public void Knows_whether_a_file_is_in_a_folder(string path, string folder, bool expected) =>
+        Assert.Equal(expected, FileNameHelper.IsInFolder(path, folder));
 }
