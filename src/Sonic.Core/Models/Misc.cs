@@ -19,7 +19,7 @@ public sealed class DownloadRequest
     public MetadataHints? Hints { get; init; }
     public int? PlaylistEntryId { get; init; }
 
-    /// <summary>Items sharing this key download one at a time, in the order they were queued (playlist order).</summary>
+    /// <summary>Items sharing this key start in the order they were queued (playlist order); a later one never overtakes an earlier one waiting to retry.</summary>
     public string? SequenceKey { get; init; }
 }
 

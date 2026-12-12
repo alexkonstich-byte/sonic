@@ -32,7 +32,7 @@ public sealed class PlaylistDownloadPlan
 }
 
 /// <param name="NumberByPosition">Prefix file names with the song's position in the playlist ("01 - Artist - Title").</param>
-/// <param name="InOrder">Download the songs one at a time, top of the playlist first.</param>
+/// <param name="InOrder">Start the songs from the top of the playlist.</param>
 public sealed record PlaylistDownloadOptions(string Folder, AudioFormat Format, AudioQuality Quality, string FilenameTemplate, bool NumberByPosition = false, bool InOrder = false);
 
 /// <param name="NotFound">YouTube had no matching upload.</param>

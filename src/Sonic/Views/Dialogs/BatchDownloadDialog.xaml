@@ -108,7 +108,7 @@
                     Visibility="{x:Bind ViewModel.IsVideoMode, Mode=OneWay}" />
             </Grid>
             <StackPanel Grid.Column="2" VerticalAlignment="Bottom" Orientation="Horizontal" Spacing="8">
-                <CheckBox VerticalAlignment="Center" Content="In list order" IsChecked="{x:Bind ViewModel.DownloadInOrder, Mode=TwoWay}" ToolTipService.ToolTip="Items download one at a time from the top, so they finish and appear in the folder in list order. Slower than downloading several at once." />
+                <CheckBox VerticalAlignment="Center" Content="In list order" IsChecked="{x:Bind ViewModel.DownloadInOrder, Mode=TwoWay}" ToolTipService.ToolTip="Items start from the top of the list, so they arrive in the folder in list order." />
             </StackPanel>
             <StackPanel Grid.Column="3" VerticalAlignment="Bottom" Orientation="Horizontal" Spacing="8" Visibility="{x:Bind ViewModel.CanSaveAsPlaylist, Mode=OneWay}">
                 <CheckBox VerticalAlignment="Center" Content="Save as playlist" IsChecked="{x:Bind ViewModel.SaveAsPlaylist, Mode=TwoWay}" />

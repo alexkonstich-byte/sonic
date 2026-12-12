@@ -239,20 +239,32 @@ public sealed class DownloadQueueService : IDownloadQueueService
             DateTime? nextRetry = null;
             while (_running.Count < max)
             {
-                // A sequence (a playlist downloaded in order) runs one item at a time: busy while one of its items
-                // runs or its earliest item waits to retry, so later items never overtake earlier ones.
-                var busySequences = _running.Keys
+                // A sequence (a playlist downloaded in order) starts its items top to bottom; several may run at once
+                // (numbered files and the .m3u8 keep the order), but none overtakes an earlier one waiting to retry.
+                // While anything else waits, a sequence leaves it a slot, so one long playlist doesn't hold up the rest.
+                var blockedSequences = new HashSet<string>(StringComparer.Ordinal);
+                var runningBySequence = _running.Keys
                     .Select(id => _items.FirstOrDefault(i => i.Id == id)?.SequenceKey)
                     .OfType<string>()
-                    .ToHashSet(StringComparer.Ordinal);
+                    .GroupBy(k => k, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
                 DownloadItem? next = null;
                 foreach (var candidate in _items)
                 {
                     if (candidate.Status != DownloadStatus.Queued || _running.ContainsKey(candidate.Id)) continue;
-                    if (candidate.SequenceKey is { } key && !busySequences.Add(key)) continue;
+                    if (candidate.SequenceKey is { } key)
+                    {
+                        if (blockedSequences.Contains(key)) continue;
+                        var othersWaiting = _items.Any(i => i.Status == DownloadStatus.Queued && !_running.ContainsKey(i.Id)
+                                                            && !string.Equals(i.SequenceKey, key, StringComparison.Ordinal));
+                        var limit = othersWaiting ? Math.Max(1, max - 1) : max;
+                        if (runningBySequence.GetValueOrDefault(key) >= limit) continue;
+                    }
+
                     if (_retryAfter.TryGetValue(candidate.Id, out var after) && after > now)
                     {
                         nextRetry = nextRetry is null || after < nextRetry ? after : nextRetry;
+                        if (candidate.SequenceKey is { } waiting) blockedSequences.Add(waiting);
                         continue;
                     }
 

@@ -62,25 +62,28 @@ public sealed class QueueSequenceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Items_of_one_sequence_download_one_at_a_time_in_order_while_others_run_alongside()
+    public async Task Items_of_one_sequence_start_in_order_and_leave_a_slot_for_others()
     {
         var queue = _sp.GetRequiredService<IDownloadQueueService>();
         await queue.InitializeAsync();
         var folder = Path.Combine(_root, "out");
-        foreach (var n in new[] { 1, 2, 3 })
+        foreach (var n in new[] { 1, 2, 3, 4 })
             await queue.EnqueueAsync(new DownloadRequest { Url = $"https://example.org/{n}", OutputDirectory = folder, SequenceKey = "playlist-a" });
-        await queue.EnqueueAsync(new DownloadRequest { Url = "https://example.org/other", OutputDirectory = folder });
 
-        await WaitForStartsAsync(2);
-        Assert.Equal(["https://example.org/1", "https://example.org/other"], _pipeline.Started.ToArray());
-
-        _pipeline.Finish("https://example.org/1");
+        // Nothing else waits: the playlist uses all three slots, top first.
         await WaitForStartsAsync(3);
-        Assert.Equal("https://example.org/2", _pipeline.Started.Last());
-        Assert.Equal(3, _pipeline.Started.Count);
+        Assert.Equal(["https://example.org/1", "https://example.org/2", "https://example.org/3"], _pipeline.Started.ToArray());
 
-        _pipeline.Finish("https://example.org/2");
+        // Another download arrives: the next free slot goes to it, not to song 4.
+        await queue.EnqueueAsync(new DownloadRequest { Url = "https://example.org/other", OutputDirectory = folder });
+        _pipeline.Finish("https://example.org/1");
         await WaitForStartsAsync(4);
-        Assert.Equal("https://example.org/3", _pipeline.Started.Last());
+        Assert.Equal("https://example.org/other", _pipeline.Started.Last());
+        Assert.Equal(4, _pipeline.Started.Count);
+
+        // Then the playlist continues in order.
+        _pipeline.Finish("https://example.org/2");
+        await WaitForStartsAsync(5);
+        Assert.Equal("https://example.org/4", _pipeline.Started.Last());
     }
 }

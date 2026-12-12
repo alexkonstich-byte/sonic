@@ -177,7 +177,7 @@
                                 VerticalAlignment="Center"
                                 Content="Download in playlist order"
                                 IsChecked="{x:Bind ViewModel.DownloadInOrder, Mode=TwoWay}"
-                                ToolTipService.ToolTip="Songs download one at a time from the top, so they finish and appear in the folder in playlist order. Slower than downloading several at once."
+                                ToolTipService.ToolTip="Songs start from the top of the playlist, so they arrive in the folder in playlist order."
                                 Visibility="{x:Bind ViewModel.IsSpotifySongList, Mode=OneWay}" />
                             <CheckBox
                                 MinWidth="0"
@@ -538,7 +538,7 @@
                                 VerticalAlignment="Center"
                                 Content="Download in playlist order"
                                 IsChecked="{x:Bind ViewModel.DownloadInOrder, Mode=TwoWay}"
-                                ToolTipService.ToolTip="Videos download one at a time from the top, so they finish and appear in the folder in playlist order. Slower than downloading several at once." />
+                                ToolTipService.ToolTip="Videos start from the top of the playlist, so they arrive in the folder in playlist order." />
                         </StackPanel>
                         <ListView
                             MaxHeight="640"

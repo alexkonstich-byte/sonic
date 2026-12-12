@@ -61,7 +61,7 @@
             <ComboBox MinWidth="170" AutomationProperties.Name="Audio format" Header="Format" ItemsSource="{x:Bind ViewModel.FormatOptions}" SelectedItem="{x:Bind ViewModel.SelectedFormat, Mode=TwoWay}" />
             <ComboBox MinWidth="200" AutomationProperties.Name="Audio quality" Header="Quality" ItemsSource="{x:Bind ViewModel.QualityOptions}" SelectedItem="{x:Bind ViewModel.SelectedQuality, Mode=TwoWay}" />
             <StackPanel VerticalAlignment="Bottom" Spacing="0">
-                <CheckBox Content="Download in playlist order" IsChecked="{x:Bind ViewModel.DownloadInOrder, Mode=TwoWay}" ToolTipService.ToolTip="Songs download one at a time from the top, so they finish and appear in the folder in playlist order. Slower than downloading several at once." />
+                <CheckBox Content="Download in playlist order" IsChecked="{x:Bind ViewModel.DownloadInOrder, Mode=TwoWay}" ToolTipService.ToolTip="Songs start from the top of the playlist, so they arrive in the folder in playlist order." />
                 <CheckBox Content="Number files in playlist order" IsChecked="{x:Bind ViewModel.NumberByPosition, Mode=TwoWay}" ToolTipService.ToolTip="Files are named by their position (&quot;01 - Artist - Title&quot;), so folders and players list them like the playlist." />
                 <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind ViewModel.NumberingExample, Mode=OneWay}" />
             </StackPanel>
