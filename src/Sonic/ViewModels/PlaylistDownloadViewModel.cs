@@ -176,10 +176,12 @@ public sealed partial class PlaylistDownloadViewModel : ObservableObject
         try
         {
             var folder = SaveToFolder.Trim();
-            var plan = await Task.Run(() => _service.AnalyzeAsync(_playlistId, folder, new Progress<string>(s =>
+            // Created here, on the UI thread, so its reports come back to the UI thread (inside Task.Run they would not).
+            var progress = new Progress<string>(s =>
             {
                 if (ReferenceEquals(_cts, cts)) Status = s;
-            }), cts.Token));
+            });
+            var plan = await Task.Run(() => _service.AnalyzeAsync(_playlistId, folder, progress, cts.Token));
             // Discard a plan made for a folder that is no longer selected.
             if (cts.IsCancellationRequested || !ReferenceEquals(_cts, cts)
                 || !string.Equals(folder, SaveToFolder.Trim(), StringComparison.OrdinalIgnoreCase))
