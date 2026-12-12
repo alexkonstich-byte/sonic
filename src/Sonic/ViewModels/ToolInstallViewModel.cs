@@ -17,7 +17,7 @@ public sealed partial class ToolInstallViewModel(IDependencyService dependencies
     [ObservableProperty] private double _percent;
     [ObservableProperty] private bool _isIndeterminate = true;
     [ObservableProperty] private bool _isRunning;
-    [ObservableProperty] private string? _error;
+    [ObservableProperty] private string _error = string.Empty;
     [ObservableProperty] private bool _succeeded;
 
     public void Initialize(ToolKind kind)
@@ -37,7 +37,7 @@ public sealed partial class ToolInstallViewModel(IDependencyService dependencies
     {
         _cts = new CancellationTokenSource();
         IsRunning = true;
-        Error = null;
+        Error = string.Empty;
         try
         {
             var progress = new Progress<InstallProgress>(p =>

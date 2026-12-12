@@ -511,7 +511,7 @@
                             </HyperlinkButton>
                         </StackPanel>
                         <ListView
-                            MaxHeight="340"
+                            MaxHeight="420"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1"
                             CornerRadius="6"
@@ -523,17 +523,39 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="32" />
+                                            <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <Button Grid.Column="3" VerticalAlignment="Center" AutomationProperties.Name="Preview" Click="OnPreviewItemClick" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Preview">
-                                            <FontIcon FontSize="12" Glyph="&#xE768;" />
-                                        </Button>
-                                        <CheckBox MinWidth="0" AutomationProperties.Name="{x:Bind Title}" IsChecked="{x:Bind IsSelected, Mode=TwoWay}" />
+                                        <CheckBox MinWidth="0" VerticalAlignment="Center" AutomationProperties.Name="{x:Bind Title, Mode=OneWay}" IsChecked="{x:Bind IsSelected, Mode=TwoWay}" />
                                         <TextBlock Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Index}" />
-                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                            <TextBlock Style="{StaticResource ItemTitleTextStyle}" Text="{x:Bind Title}" />
-                                            <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Subtitle}" />
+                                        <Grid Grid.Column="2" Width="96" Height="54">
+                                            <controls:ArtworkImage DecodeSize="192" Glyph="&#xE714;" GlyphSize="18" ImageCornerRadius="4" Source="{x:Bind Thumbnail, Mode=OneWay}" />
+                                            <Border
+                                                Margin="3"
+                                                Padding="4,0"
+                                                HorizontalAlignment="Right"
+                                                VerticalAlignment="Bottom"
+                                                Background="#CC000000"
+                                                CornerRadius="3"
+                                                Visibility="{x:Bind helpers:Bind.VisibleIfText(DurationText), Mode=OneWay}">
+                                                <TextBlock FontSize="11" Foreground="White" Text="{x:Bind DurationText, Mode=OneWay}" />
+                                            </Border>
+                                        </Grid>
+                                        <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock
+                                                MaxLines="2"
+                                                Style="{StaticResource ItemTitleTextStyle}"
+                                                Text="{x:Bind Title, Mode=OneWay}"
+                                                TextWrapping="Wrap"
+                                                ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
+                                            <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Subtitle, Mode=OneWay}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4" VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
+                                            <ProgressRing Width="14" Height="14" IsActive="{x:Bind IsLoadingDetails, Mode=OneWay}" ToolTipService.ToolTip="Loading details" />
+                                            <Button AutomationProperties.Name="Preview" Click="OnPreviewItemClick" Style="{StaticResource SubtleButtonStyle}" Tag="{x:Bind}" ToolTipService.ToolTip="Preview">
+                                                <FontIcon FontSize="12" Glyph="&#xE768;" />
+                                            </Button>
                                         </StackPanel>
                                     </Grid>
                                 </DataTemplate>

@@ -32,10 +32,23 @@ public sealed partial class FormatChoice(MediaFormat? format)
 
 public sealed partial class PlaylistItemChoice(MediaInfo info, int index) : ObservableObject
 {
-    public MediaInfo Info { get; } = info;
+    /// <summary>What the playlist read gave, replaced by the video's full details once they're loaded.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title), nameof(Subtitle), nameof(Thumbnail), nameof(DurationText))]
+    private MediaInfo _info = info;
+
     public int Index { get; } = index;
-    public string Title => Info.Title;
-    public string Subtitle => string.Join(" · ", new[] { Info.DisplayArtist, Info.DurationSeconds is > 0 ? Helpers.Format.Duration(Info.DurationSeconds) : null }.Where(s => !string.IsNullOrEmpty(s)));
+    public string Title => IsLoadingDetails && PlaylistEntryDetails.LacksTitle(Info) ? "Loading title…" : Info.Title;
+
+    /// <summary>Channel · upload date.</summary>
+    public string Subtitle => string.Join(" · ", new[] { Info.DisplayArtist, PlaylistEntryDetails.FormatUploadDate(Info.UploadDate) }.Where(s => !string.IsNullOrEmpty(s)));
+
+    public string? Thumbnail => Info.ThumbnailUrl ?? (Info.Source == SourcePlatform.YouTube && Info.Id.Length == 11 ? $"https://i.ytimg.com/vi/{Info.Id}/mqdefault.jpg" : null);
+    public string DurationText => Info.DurationSeconds is > 0 ? Helpers.Format.Duration(Info.DurationSeconds) : string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title))]
+    private bool _isLoadingDetails;
 
     [ObservableProperty] private bool _isSelected = true;
 }
@@ -63,6 +76,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     private readonly IUiDispatcher _dispatcher;
     private readonly ILogger<HomeViewModel> _logger;
     private CancellationTokenSource? _analyzeCts;
+    private CancellationTokenSource? _detailsCts;
 
     public HomeViewModel(
         IYtDlpService ytDlp,
@@ -154,10 +168,10 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowCookieHint))]
-    private string? _analysisError;
+    private string _analysisError = string.Empty;
 
     /// <summary>Sign-in related failures can be solved with cookies.</summary>
-    public bool ShowCookieHint => AnalysisError is { } e &&
+    public bool ShowCookieHint => AnalysisError is { Length: > 0 } e &&
         (e.Contains("cookies", StringComparison.OrdinalIgnoreCase) || e.Contains("not a bot", StringComparison.OrdinalIgnoreCase) || e.Contains("age-restricted", StringComparison.OrdinalIgnoreCase) || e.Contains("members", StringComparison.OrdinalIgnoreCase));
 
     [RelayCommand]
@@ -204,7 +218,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     [ObservableProperty] private bool _embedThumbnail;
     [ObservableProperty] private bool _embedChapters;
     [ObservableProperty] private string _filenameTemplate;
-    [ObservableProperty] private string? _filenameError;
+    [ObservableProperty] private string _filenameError = string.Empty;
 
     // ---- Save to ----
     [ObservableProperty]
@@ -275,8 +289,8 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     private void UpdatePreview()
     {
         var kind = IsVideoMode ? MediaKind.Video : MediaKind.Audio;
-        FilenameError = FileNameHelper.ValidateTemplate(FilenameTemplate, kind);
-        if (FilenameError is not null)
+        FilenameError = FileNameHelper.ValidateTemplate(FilenameTemplate, kind) ?? string.Empty;
+        if (FilenameError.Length > 0)
         {
             FilenamePreview = string.Empty;
             return;
@@ -440,7 +454,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     partial void OnUrlChanged(string value)
     {
         DetectedSource = SourceDetector.Detect(value);
-        AnalysisError = null;
+        AnalysisError = string.Empty;
     }
 
     public async Task OnNavigatedToAsync(object? parameter)
@@ -528,11 +542,12 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         _analyzeCts = new CancellationTokenSource();
         var token = _analyzeCts.Token;
         IsAnalyzing = true;
-        AnalysisError = null;
+        AnalysisError = string.Empty;
         Analysis = null;
         PreviousDownload = null;
         ClearSearch();
         SourceFormats.Clear();
+        CancelEntryDetails();
         PlaylistItems.Clear();
         try
         {
@@ -559,6 +574,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
             SelectedPlaylistCount = PlaylistItems.Count;
             BuildVideoChoices(info);
             Analysis = info;
+            LoadEntryDetails();
             await CheckPreviousDownloadAsync(info);
         }
         catch (OperationCanceledException)
@@ -639,11 +655,12 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         var token = _analyzeCts.Token;
         IsAnalyzing = true;
         AnalyzingText = "Loading from Spotify…";
-        AnalysisError = null;
+        AnalysisError = string.Empty;
         Analysis = null;
         PreviousDownload = null;
         ClearSearch();
         SourceFormats.Clear();
+        CancelEntryDetails();
         PlaylistItems.Clear();
         try
         {
@@ -700,14 +717,67 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
         }
     }
 
+    /// <summary>Concurrent full reads of playlist entries; low enough not to look like a flood to the site.</summary>
+    private const int DetailsParallelism = 3;
+
+    private void CancelEntryDetails()
+    {
+        _detailsCts?.Cancel();
+        _detailsCts = null;
+    }
+
+    /// <summary>
+    /// Fills in what the quick playlist read left out (VK gives only ids; YouTube gives no upload date) by reading
+    /// each entry in full in the background, top of the list first. Downloads don't wait for it.
+    /// </summary>
+    private void LoadEntryDetails()
+    {
+        CancelEntryDetails();
+        var pending = PlaylistItems.Where((p, i) => PlaylistEntryDetails.ShouldLoad(p.Info, i)).ToList();
+        if (pending.Count == 0) return;
+
+        _detailsCts = new CancellationTokenSource();
+        var token = _detailsCts.Token;
+        foreach (var p in pending) p.IsLoadingDetails = true;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Parallel.ForEachAsync(pending, new ParallelOptions { MaxDegreeOfParallelism = DetailsParallelism, CancellationToken = token }, async (item, ct) =>
+                {
+                    MediaInfo? full = null;
+                    try
+                    {
+                        full = await _ytDlp.AnalyzeAsync(item.Info.Url, ct).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _logger.LogDebug(ex, "Couldn't load details of {Url}", item.Info.Url);
+                    }
+
+                    _dispatcher.Post(() =>
+                    {
+                        if (token.IsCancellationRequested) return;
+                        if (full is { IsPlaylist: false }) item.Info = full;
+                        item.IsLoadingDetails = false;
+                    });
+                }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
     [RelayCommand]
     private void ClearAnalysis()
     {
         Analysis = null;
-        AnalysisError = null;
+        AnalysisError = string.Empty;
         PreviousDownload = null;
         Url = string.Empty;
         SourceFormats.Clear();
+        CancelEntryDetails();
         PlaylistItems.Clear();
         SubtitleChoices.Clear();
         RaiseModeProperties();
@@ -717,7 +787,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     private async Task DownloadAsync()
     {
         if (Analysis is not { } info) return;
-        if (FilenameError is not null)
+        if (FilenameError.Length > 0)
         {
             await _dialogs.ShowErrorAsync("Check the file name", FilenameError);
             return;
@@ -746,7 +816,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     {
         var selected = PlaylistItems.Where(p => p.IsSelected).ToList();
         if (selected.Count == 0) return;
-        if (FilenameError is not null)
+        if (FilenameError.Length > 0)
         {
             await _dialogs.ShowErrorAsync("Check the file name", FilenameError);
             return;

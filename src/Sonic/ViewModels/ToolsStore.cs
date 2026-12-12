@@ -14,7 +14,7 @@ public sealed partial class ToolStatusViewModel(ToolKind kind, IDialogService di
     [ObservableProperty] private string? _version;
     [ObservableProperty] private string? _latestVersion;
     [ObservableProperty] private string? _path;
-    [ObservableProperty] private string? _message;
+    [ObservableProperty] private string _message = string.Empty;
     [ObservableProperty] private bool _isManaged;
 
     public string DisplayName => Kind switch
@@ -56,7 +56,7 @@ public sealed partial class ToolStatusViewModel(ToolKind kind, IDialogService di
         ToolState.Ready => $"Version {Version}" + (IsManaged ? " · Managed by Sonic" : string.Empty),
         ToolState.UpdateAvailable => $"Version {Version} · {LatestVersion} available",
         ToolState.Missing => IsRequired ? "Not installed" : "Not installed (optional)",
-        ToolState.Error => Message ?? "Couldn't run",
+        ToolState.Error => Message.Length > 0 ? Message : "Couldn't run",
         ToolState.Installing => "Installing from the official source…",
         _ => "Checking…",
     };
@@ -67,7 +67,7 @@ public sealed partial class ToolStatusViewModel(ToolKind kind, IDialogService di
         Version = status.Version;
         LatestVersion = status.LatestVersion;
         Path = status.Path;
-        Message = status.Message;
+        Message = status.Message ?? string.Empty;
         IsManaged = status.IsManaged;
         foreach (var name in new[] { nameof(IsReady), nameof(IsMissing), nameof(IsChecking), nameof(HasUpdate), nameof(CanInstall), nameof(InstallText), nameof(ShortStatus), nameof(StatusText) })
             OnPropertyChanged(name);

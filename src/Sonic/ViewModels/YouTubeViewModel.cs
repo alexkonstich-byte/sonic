@@ -96,11 +96,11 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private bool _isLoadingMore;
     [ObservableProperty] private bool _canLoadMore;
-    [ObservableProperty] private string? _error;
+    [ObservableProperty] private string _error = string.Empty;
     [ObservableProperty] private bool _isSignedIn;
     [ObservableProperty] private string _signInText = string.Empty;
     [ObservableProperty] private string _searchText = string.Empty;
-    [ObservableProperty] private string? _emptyText;
+    [ObservableProperty] private string _emptyText = string.Empty;
     [ObservableProperty] private int _selectedCount;
 
     partial void OnSearchTextChanged(string value) => ApplyFilter();
@@ -145,7 +145,7 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
     {
         if (!IsSignedIn)
         {
-            Error = null;
+            Error = string.Empty;
             return;
         }
 
@@ -156,7 +156,7 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
         var list = reset || !_cache.TryGetValue(feed.Key, out var existing) ? [] : existing;
         if (reset) IsLoading = true;
         else IsLoadingMore = true;
-        Error = null;
+        Error = string.Empty;
 
         try
         {
@@ -224,9 +224,9 @@ public sealed partial class YouTubeViewModel : ObservableObject, INavigationAwar
             items = items.Where(i => i.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase) || i.Channel.Contains(q, StringComparison.CurrentCultureIgnoreCase));
         Items = new ObservableCollection<FeedItemViewModel>(items);
         CanLoadMore = _hasMore.GetValueOrDefault(SelectedFeed.Key) && q.Length == 0;
-        EmptyText = Items.Count == 0 && !IsLoading && Error is null && _cache.ContainsKey(SelectedFeed.Key)
+        EmptyText = Items.Count == 0 && !IsLoading && Error.Length == 0 && _cache.ContainsKey(SelectedFeed.Key)
             ? (q.Length > 0 ? "Nothing matches your search." : SelectedFeed.Empty)
-            : null;
+            : string.Empty;
         SelectedCount = Items.Count(i => i.IsSelected);
     }
 

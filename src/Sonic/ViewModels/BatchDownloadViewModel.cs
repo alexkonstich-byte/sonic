@@ -46,7 +46,7 @@ public sealed partial class BatchItemViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(MatchTitle), nameof(MatchDetails), nameof(Thumbnail), nameof(IsReady))]
     private MediaInfo? _match;
 
-    [ObservableProperty] private string? _error;
+    [ObservableProperty] private string _error = string.Empty;
 
     /// <summary>Found in the download history; such items start deselected.</summary>
     [ObservableProperty] private bool _isDownloaded;
@@ -74,7 +74,7 @@ public sealed partial class BatchItemViewModel : ObservableObject
     {
         get
         {
-            if (State == BatchItemState.Error) return Error ?? string.Empty;
+            if (State == BatchItemState.Error) return Error;
             if (State == BatchItemState.Ready) return SourceDetector.GetDisplayName(SourceDetector.Detect(Entry.Url));
             if (Match is not { } m) return string.Empty;
             var parts = new List<string?> { m.Uploader, m.DurationSeconds is > 0 ? Format.Duration(m.DurationSeconds) : null };
@@ -192,10 +192,10 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
     public IReadOnlyList<Option<int>> VideoQualityOptions => Options.StandardVideoQualities;
 
     [ObservableProperty] private string _inputText = string.Empty;
-    [ObservableProperty] private string? _fileName;
+    [ObservableProperty] private string _fileName = string.Empty;
     [ObservableProperty] private bool _isSearching;
     [ObservableProperty] private string _summary = "Paste links or song names, one per line — or open a .txt, .csv or .m3u file.";
-    [ObservableProperty] private string? _error;
+    [ObservableProperty] private string _error = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsVideoMode), nameof(IsAudioMode), nameof(CanSaveAsPlaylist))]
@@ -226,7 +226,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
         if (!_settingTextFromFile)
         {
             _fileEntries = null; // edited by hand: parse the text instead of the file's columns
-            FileName = null;
+            FileName = string.Empty;
         }
 
         _parseDebounce?.Cancel();
@@ -253,7 +253,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
             FileName = Path.GetFileName(path);
             if (Path.GetFileNameWithoutExtension(path) is { Length: > 0 } name) PlaylistName = name;
             Rebuild();
-            Error = entries.Count == 0 ? "No songs or links were found in that file." : null;
+            Error = entries.Count == 0 ? "No songs or links were found in that file." : string.Empty;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -342,7 +342,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
         if (pending.Count == 0) return;
 
         IsSearching = true;
-        Error = null;
+        Error = string.Empty;
         var suffix = IsVideoMode ? string.Empty : " audio";
         using var gate = new SemaphoreSlim(SearchParallelism);
         try
@@ -407,7 +407,7 @@ public sealed partial class BatchDownloadViewModel : ObservableObject
             return false;
         }
 
-        Error = null;
+        Error = string.Empty;
         var kind = IsVideoMode ? MediaKind.Video : MediaKind.Audio;
 
         try

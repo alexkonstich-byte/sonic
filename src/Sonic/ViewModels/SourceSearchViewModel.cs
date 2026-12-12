@@ -48,7 +48,7 @@ public sealed partial class SourceSearchViewModel(
     [ObservableProperty] private string _entryTitle = string.Empty;
     [ObservableProperty] private string _entryDetails = string.Empty;
     [ObservableProperty] private bool _isSearching;
-    [ObservableProperty] private string? _message;
+    [ObservableProperty] private string _message = string.Empty;
 
     public bool Queued { get; private set; }
 
@@ -67,7 +67,7 @@ public sealed partial class SourceSearchViewModel(
         _cts?.Cancel();
         _cts = new CancellationTokenSource();
         IsSearching = true;
-        Message = null;
+        Message = string.Empty;
         Results.Clear();
         try
         {

@@ -108,7 +108,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     // Downloads
     [ObservableProperty] private string _downloadDirectory = string.Empty;
     [ObservableProperty] private string _filenameTemplate = string.Empty;
-    [ObservableProperty] private string? _filenameTemplateError;
+    [ObservableProperty] private string _filenameTemplateError = string.Empty;
     [ObservableProperty] private string _filenamePreview = string.Empty;
     [ObservableProperty] private double _maxConcurrentDownloads = 3;
     [ObservableProperty] private Option<AudioFormat> _selectedFormat;
@@ -123,7 +123,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     [ObservableProperty] private string _spotifyClientSecret = string.Empty;
     [ObservableProperty] private bool _isSpotifyConfigured;
     [ObservableProperty] private bool _isTestingSpotify;
-    [ObservableProperty] private string? _spotifyStatus;
+    [ObservableProperty] private string _spotifyStatus = string.Empty;
     [ObservableProperty] private bool _checkForToolUpdates;
     [ObservableProperty] private bool _isCheckingTools;
     [ObservableProperty] private string? _ytDlpOverride;
@@ -138,7 +138,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
 
     [ObservableProperty] private string _videoDirectory = string.Empty;
     [ObservableProperty] private string _videoFilenameTemplate = string.Empty;
-    [ObservableProperty] private string? _videoFilenameTemplateError;
+    [ObservableProperty] private string _videoFilenameTemplateError = string.Empty;
     [ObservableProperty] private string _videoFilenamePreview = string.Empty;
     [ObservableProperty] private Option<VideoContainer> _selectedVideoContainer = Options.Containers[0];
     [ObservableProperty] private Option<int> _selectedVideoQuality = Options.StandardVideoQualities[0];
@@ -152,11 +152,11 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
 
     partial void OnVideoFilenameTemplateChanged(string value)
     {
-        VideoFilenameTemplateError = FileNameHelper.ValidateTemplate(value, MediaKind.Video);
-        VideoFilenamePreview = VideoFilenameTemplateError is null
+        VideoFilenameTemplateError = FileNameHelper.ValidateTemplate(value, MediaKind.Video) ?? string.Empty;
+        VideoFilenamePreview = VideoFilenameTemplateError.Length == 0
             ? FileNameHelper.ExpandVideoTemplate(value, "Big Buck Bunny", "Blender", "aqz-KE-bpKQ", "20140110", 1080) + ".mp4"
             : string.Empty;
-        if (VideoFilenameTemplateError is null) Save(s => s.VideoFilenameTemplate = value.Trim());
+        if (VideoFilenameTemplateError.Length == 0) Save(s => s.VideoFilenameTemplate = value.Trim());
     }
 
     partial void OnSelectedVideoContainerChanged(Option<VideoContainer> value) { if (value is not null) Save(s => s.DefaultVideoContainer = value.Value); }
@@ -171,7 +171,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     // Network
     [ObservableProperty] private double _speedLimitKBps;
     [ObservableProperty] private string _proxyUrl = string.Empty;
-    [ObservableProperty] private string? _proxyError;
+    [ObservableProperty] private string _proxyError = string.Empty;
 
     partial void OnSpeedLimitKBpsChanged(double value)
     {
@@ -181,8 +181,8 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
 
     partial void OnProxyUrlChanged(string value)
     {
-        ProxyError = NetworkOptions.ValidateProxy(value);
-        if (ProxyError is null) Save(s => s.ProxyUrl = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+        ProxyError = NetworkOptions.ValidateProxy(value) ?? string.Empty;
+        if (ProxyError.Length == 0) Save(s => s.ProxyUrl = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
     }
 
     // SponsorBlock
@@ -325,14 +325,14 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     [ObservableProperty] private bool _discordPresence;
     [ObservableProperty] private string _discordClientId = string.Empty;
     public DiscordPresenceService Discord { get; } = App.GetService<DiscordPresenceService>();
-    public string? DiscordIdError => string.IsNullOrWhiteSpace(DiscordClientId) || DiscordClientId.Trim().All(char.IsAsciiDigit) ? null : "The Application ID is a long number.";
+    public string DiscordIdError => string.IsNullOrWhiteSpace(DiscordClientId) || DiscordClientId.Trim().All(char.IsAsciiDigit) ? string.Empty : "The Application ID is a long number.";
 
     partial void OnDiscordPresenceChanged(bool value) => Save(s => s.DiscordPresence = value);
 
     partial void OnDiscordClientIdChanged(string value)
     {
         OnPropertyChanged(nameof(DiscordIdError));
-        if (DiscordIdError is null) Save(s => s.DiscordClientId = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+        if (DiscordIdError.Length == 0) Save(s => s.DiscordClientId = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
     }
 
     [RelayCommand]
@@ -388,7 +388,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
 
     public bool CanStartZapret => IsZapretInstalled && !IsZapretRunning;
     [ObservableProperty] private bool _isZapretBusy;
-    [ObservableProperty] private string? _zapretMessage;
+    [ObservableProperty] private string _zapretMessage = string.Empty;
     [ObservableProperty] private bool _zapretMessageIsError;
     [ObservableProperty] private string? _selectedZapretStrategy;
     [ObservableProperty] private bool _zapretAutoStart;
@@ -503,7 +503,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
         }
 
         await SaveAsync(s => s.ZapretFolder = folder);
-        ZapretMessage = null;
+        ZapretMessage = string.Empty;
         RefreshZapret();
     }
 
@@ -547,7 +547,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     [ObservableProperty] private string? _cookieDetailText;
     [ObservableProperty] private bool _hasImportedCookies;
     [ObservableProperty] private bool _hasBrowsers;
-    [ObservableProperty] private string? _cookieMessage;
+    [ObservableProperty] private string _cookieMessage = string.Empty;
     [ObservableProperty] private bool _cookieMessageIsError;
 
     public string? BrowserHint => SelectedBrowserProfile switch
@@ -600,7 +600,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     {
         if (SelectedBrowserProfile is not { } profile) return;
         IsImportingCookies = true;
-        CookieMessage = null;
+        CookieMessage = string.Empty;
         try
         {
             RefreshBrowsers(); // running state may have changed
@@ -675,7 +675,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
             else
             {
                 await _cookies.SetModeAsync(mode);
-                CookieMessage = null;
+                CookieMessage = string.Empty;
             }
         }
         catch (CookieException ex)
@@ -853,9 +853,9 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
 
     partial void OnFilenameTemplateChanged(string value)
     {
-        FilenameTemplateError = FileNameHelper.ValidateTemplate(value);
+        FilenameTemplateError = FileNameHelper.ValidateTemplate(value) ?? string.Empty;
         UpdateFilenamePreview();
-        if (FilenameTemplateError is null) Save(s => s.FilenameTemplate = value.Trim());
+        if (FilenameTemplateError.Length == 0) Save(s => s.FilenameTemplate = value.Trim());
     }
 
     private void UpdateFilenamePreview()
@@ -929,7 +929,7 @@ public sealed partial class SettingsViewModel : ObservableObject, INavigationAwa
     private async Task SaveSpotifyAsync()
     {
         IsTestingSpotify = true;
-        SpotifyStatus = null;
+        SpotifyStatus = string.Empty;
         try
         {
             await _settings.SetSpotifyCredentialsAsync(SpotifyClientId, SpotifyClientSecret);

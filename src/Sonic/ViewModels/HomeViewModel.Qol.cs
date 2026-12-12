@@ -63,7 +63,7 @@ public sealed partial class HomeViewModel
         _searchCts = new CancellationTokenSource();
         var token = _searchCts.Token;
         IsSearching = true;
-        AnalysisError = null;
+        AnalysisError = string.Empty;
         Analysis = null;
         SearchResults.Clear();
         SearchTitle = $"Results for \"{query}\"";

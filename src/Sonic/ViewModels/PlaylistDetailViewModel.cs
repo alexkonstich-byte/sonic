@@ -65,7 +65,7 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
     public ObservableCollection<PlaylistEntryViewModel> Entries { get; } = [];
 
     [ObservableProperty] private string _name = string.Empty;
-    [ObservableProperty] private string? _description;
+    [ObservableProperty] private string _description = string.Empty;
     [ObservableProperty] private string? _artwork;
     [ObservableProperty] private string _details = string.Empty;
     [ObservableProperty]
@@ -111,7 +111,7 @@ public sealed partial class PlaylistDetailViewModel : ObservableObject, INavigat
             }
 
             Name = p.Name;
-            Description = p.Description;
+            Description = p.Description ?? string.Empty;
             IsSpotify = p.SourceType == PlaylistSource.Spotify;
             ExternalUrl = p.ExternalUrl;
             OnPropertyChanged(nameof(SourceLabel));

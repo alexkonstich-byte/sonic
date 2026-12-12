@@ -1,0 +1,40 @@
+using Sonic.Core.Helpers;
+using Sonic.Core.Models;
+
+namespace Sonic.Core.Tests;
+
+public class PlaylistEntryDetailsTests
+{
+    private static MediaInfo Vk() => new() { Id = "-220155889_456270490", Title = "-220155889_456270490", Url = "https://vk.com/video-220155889_456270490" };
+
+    private static MediaInfo YouTube(string? date = null) => new()
+    {
+        Id = "dQw4w9WgXcQ", Title = "Song", Url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ThumbnailUrl = "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg", DurationSeconds = 213, UploadDate = date,
+    };
+
+    [Fact]
+    public void Id_only_entries_lack_a_title() => Assert.True(PlaylistEntryDetails.LacksTitle(Vk()));
+
+    [Fact]
+    public void Id_only_entries_are_loaded_anywhere_in_the_first_200()
+    {
+        Assert.True(PlaylistEntryDetails.ShouldLoad(Vk(), 0));
+        Assert.True(PlaylistEntryDetails.ShouldLoad(Vk(), 199));
+        Assert.False(PlaylistEntryDetails.ShouldLoad(Vk(), 200));
+    }
+
+    [Fact]
+    public void Entries_missing_only_the_date_are_loaded_near_the_top()
+    {
+        Assert.True(PlaylistEntryDetails.ShouldLoad(YouTube(), 0));
+        Assert.False(PlaylistEntryDetails.ShouldLoad(YouTube(), PlaylistEntryDetails.DateOnlyLimit));
+        Assert.False(PlaylistEntryDetails.ShouldLoad(YouTube("20260101"), 0));
+    }
+
+    [Theory]
+    [InlineData("20261205", "Dec 5, 2026")]
+    [InlineData(null, "")]
+    [InlineData("2026", "")]
+    public void Formats_upload_dates(string? raw, string expected) => Assert.Equal(expected, PlaylistEntryDetails.FormatUploadDate(raw));
+}

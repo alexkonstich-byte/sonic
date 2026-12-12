@@ -26,7 +26,7 @@ public sealed partial class SpotifyImportViewModel(
 
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private bool _isImporting;
-    [ObservableProperty] private string? _error;
+    [ObservableProperty] private string _error = string.Empty;
 
     public bool IsConfigured => spotify.IsConfigured;
     public bool HasPreview => Preview is not null;
@@ -47,7 +47,7 @@ public sealed partial class SpotifyImportViewModel(
 
     partial void OnUrlChanged(string value)
     {
-        Error = null;
+        Error = string.Empty;
         Preview = null;
     }
 
@@ -57,7 +57,7 @@ public sealed partial class SpotifyImportViewModel(
         _cts?.Cancel();
         _cts = new CancellationTokenSource();
         IsLoading = true;
-        Error = null;
+        Error = string.Empty;
         Preview = null;
         try
         {
