@@ -20,7 +20,7 @@
             <TextBlock Style="{StaticResource PageSubtitleTextStyle}">
                 <Run Text="{x:Bind vm:ShellViewModel.ActiveDownloadsText(ViewModel.Store.ActiveCount), Mode=OneWay}" /><Run Text=" · " /><Run Text="{x:Bind ViewModel.ConcurrencyText, Mode=OneWay}" />
             </TextBlock>
-            <Grid Visibility="{x:Bind helpers:Bind.VisibleIfPositive(ViewModel.Store.ActiveCount), Mode=OneWay}">
+            <Grid Visibility="{x:Bind ViewModel.Store.HasBatch, Mode=OneWay}">
                 <Border
                     Margin="0,16,0,0"
                     Padding="20,16"

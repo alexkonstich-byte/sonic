@@ -62,6 +62,9 @@ public sealed partial class DownloadsStore : ObservableObject
     /// <summary>"427 left · 8 at a time · 3 failed".</summary>
     [ObservableProperty] private string _progressDetails = string.Empty;
 
+    /// <summary>Something is still waiting, running or paused: the progress card is shown.</summary>
+    [ObservableProperty] private bool _hasBatch;
+
     /// <summary>Which counters an item currently contributes to; kept so counts can be maintained incrementally.</summary>
     private readonly record struct Flags(bool Active, bool Running, bool Finished, bool Failed, bool Completed)
     {
@@ -197,12 +200,44 @@ public sealed partial class DownloadsStore : ObservableObject
         FailedCount = _failed;
         CompletedCount = _completed;
 
-        var total = _completed + _failed + _active;
-        ProgressPercent = total == 0 ? 0 : 100.0 * (_completed + _failed) / total;
-        ProgressTitle = $"{_completed:N0} of {total:N0} downloaded";
-        var parts = new List<string> { _active == 0 ? "All done" : $"{_active:N0} left" };
+        UpdateProgress();
+    }
+
+    /// <summary>
+    /// Progress of the current batch: everything added since the oldest download that is still waiting (Items is
+    /// newest first), so older finished downloads in the list don't count. Paused items count as left.
+    /// </summary>
+    private void UpdateProgress()
+    {
+        var oldestPending = -1;
+        for (var i = Items.Count - 1; i >= 0; i--)
+        {
+            if (Items[i].IsActive || Items[i].Status == DownloadStatus.Paused)
+            {
+                oldestPending = i;
+                break;
+            }
+        }
+
+        int done = 0, failed = 0, left = 0;
+        for (var i = 0; i <= oldestPending; i++)
+        {
+            switch (Items[i].Status)
+            {
+                case DownloadStatus.Completed or DownloadStatus.Skipped: done++; break;
+                case DownloadStatus.Failed: failed++; break;
+                case DownloadStatus.Canceled: break;
+                default: left++; break;
+            }
+        }
+
+        var total = done + failed + left;
+        HasBatch = left > 0;
+        ProgressPercent = total == 0 ? 0 : 100.0 * (done + failed) / total;
+        ProgressTitle = total == 0 ? string.Empty : $"{done:N0} of {total:N0} downloaded";
+        var parts = new List<string> { left == 0 ? "All done" : $"{left:N0} left" };
         if (_running > 0) parts.Add($"{_running} downloading now");
-        if (_failed > 0) parts.Add(_failed == 1 ? "1 failed" : $"{_failed:N0} failed");
+        if (failed > 0) parts.Add(failed == 1 ? "1 failed" : $"{failed:N0} failed");
         ProgressDetails = string.Join(" · ", parts);
     }
 }

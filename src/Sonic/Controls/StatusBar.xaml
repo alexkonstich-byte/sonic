@@ -59,7 +59,7 @@
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <FontIcon FontSize="12" Glyph="&#xE896;" />
                     <TextBlock Text="{x:Bind vm:ShellViewModel.ActiveDownloadsText(ViewModel.Downloads.ActiveCount), Mode=OneWay}" />
-                    <TextBlock Foreground="{ThemeResource TextFillColorTertiaryBrush}" Text="{x:Bind helpers:Bind.Dot(ViewModel.Downloads.ProgressTitle), Mode=OneWay}" Visibility="{x:Bind helpers:Bind.VisibleIfPositive(ViewModel.Downloads.ActiveCount), Mode=OneWay}" />
+                    <TextBlock Foreground="{ThemeResource TextFillColorTertiaryBrush}" Text="{x:Bind helpers:Bind.Dot(ViewModel.Downloads.ProgressTitle), Mode=OneWay}" Visibility="{x:Bind ViewModel.Downloads.HasBatch, Mode=OneWay}" />
                     <TextBlock Foreground="{ThemeResource SystemFillColorCautionBrush}" Text="{x:Bind helpers:Bind.Dot(ViewModel.Downloads.HoldText), Mode=OneWay}" Visibility="{x:Bind ViewModel.Downloads.IsHeld, Mode=OneWay}" />
                 </StackPanel>
             </Button>
