@@ -433,8 +433,18 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
     public bool HasAnalysis => Analysis is not null;
     public bool IsPlaylist => Analysis?.IsPlaylist == true;
     public bool IsSingleItem => Analysis is { IsPlaylist: false };
-    public string AnalysisTitle => Analysis?.Title ?? string.Empty;
-    public string AnalysisSubtitle => Analysis?.DisplayArtist ?? string.Empty;
+    /// <summary>The playlist's name; one built from its videos when the site gives only an id (VK).</summary>
+    public string AnalysisTitle => Analysis switch
+    {
+        null => string.Empty,
+        { IsPlaylist: true } p when PlaylistEntryDetails.LooksLikeId(p.Title, p.Url) =>
+            PlaylistEntryDetails.SuggestPlaylistTitle(PlaylistItems.Select(i => i.Info)) ?? $"{SourceDetector.GetDisplayName(p.Source)} playlist",
+        var a => a.Title,
+    };
+
+    public string AnalysisSubtitle => Analysis?.DisplayArtist
+                                      ?? (Analysis is { IsPlaylist: true } ? PlaylistItems.Select(i => i.Info.DisplayArtist).FirstOrDefault(a => !string.IsNullOrWhiteSpace(a)) : null)
+                                      ?? string.Empty;
     public string? AnalysisThumbnail => Analysis?.ThumbnailUrl ?? PlaylistItems.FirstOrDefault(p => p.Info.ThumbnailUrl is not null)?.Info.ThumbnailUrl;
     public string AnalysisDuration => Analysis?.DurationSeconds is > 0 ? Format.Duration(Analysis.DurationSeconds) : string.Empty;
     public string AnalysisPlatform => Analysis is null ? string.Empty : SourceDetector.GetDisplayName(Analysis.Source);
@@ -764,6 +774,8 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
                             item.Info = full;
                             if (ReferenceEquals(item, PlaylistItems.FirstOrDefault())) UpdatePreview();
                             if (Analysis?.ThumbnailUrl is null) OnPropertyChanged(nameof(AnalysisThumbnail));
+                            OnPropertyChanged(nameof(AnalysisTitle));
+                            OnPropertyChanged(nameof(AnalysisSubtitle));
                         }
 
                         item.IsLoadingDetails = false;
@@ -849,7 +861,7 @@ public sealed partial class HomeViewModel : ObservableObject, INavigationAware
             }
         }
 
-        _notifications.ShowSuccess("Added to downloads", $"{Format.Count(added, "item")} queued from \"{Analysis?.Title}\".");
+        _notifications.ShowSuccess("Added to downloads", $"{Format.Count(added, "item")} queued from \"{AnalysisTitle}\".");
         ClearAnalysis();
     }
 

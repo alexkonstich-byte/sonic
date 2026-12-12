@@ -37,4 +37,34 @@ public class PlaylistEntryDetailsTests
     [InlineData(null, "")]
     [InlineData("2026", "")]
     public void Formats_upload_dates(string? raw, string expected) => Assert.Equal(expected, PlaylistEntryDetails.FormatUploadDate(raw));
+
+    [Theory]
+    [InlineData("-220155889_456270490", "https://vk.com/video-220155889_456270490", true)]
+    [InlineData("-220155889_playlist_138", "https://m.vkvideo.ru/playlist/-220155889_138", true)]
+    [InlineData("dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", true)]
+    [InlineData("", "https://example.com", true)]
+    [InlineData("Unstoppable", "https://www.youtube.com/watch?v=abc", false)]
+    [InlineData("Военное образование. Крепкий тыл", "https://vk.com/video-1_2", false)]
+    public void Spots_titles_that_are_only_an_id(string title, string url, bool expected) =>
+        Assert.Equal(expected, PlaylistEntryDetails.LooksLikeId(title, url));
+
+    [Fact]
+    public void Names_a_playlist_after_the_start_its_videos_share()
+    {
+        MediaInfo E(string t) => new() { Id = "x", Title = t, Url = "https://vk.com/video-1_2", Uploader = "Звезда" };
+        var title = PlaylistEntryDetails.SuggestPlaylistTitle([
+            E("Военное образование. С учетом боевого опыта. Без нас - никто!"),
+            E("Военное образование. С учетом боевого опыта. На страже неба"),
+            Vk(),
+        ]);
+        Assert.Equal("Военное образование. С учетом боевого опыта", title);
+    }
+
+    [Fact]
+    public void Falls_back_to_the_channel_or_nothing()
+    {
+        MediaInfo E(string t) => new() { Id = "x", Title = t, Url = "https://vk.com/video-1_2", Uploader = "Звезда" };
+        Assert.Equal("Звезда — playlist", PlaylistEntryDetails.SuggestPlaylistTitle([E("Alpha one"), E("Beta two")]));
+        Assert.Null(PlaylistEntryDetails.SuggestPlaylistTitle([Vk(), Vk()]));
+    }
 }

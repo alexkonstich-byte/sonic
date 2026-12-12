@@ -39,6 +39,7 @@ public sealed class DownloadPipeline(
         var work = GetWorkDirectory(item.Id);
         Directory.CreateDirectory(work);
         EnsureOutputDirectory(item.OutputDirectory);
+        await FillMissingDetailsAsync(item, onProgress, cancellationToken).ConfigureAwait(false);
 
         if (item.Kind == MediaKind.Video)
         {
@@ -429,6 +430,29 @@ public sealed class DownloadPipeline(
         {
             logger.LogDebug(ex, "Album art lookup failed for {Url}", item.Url);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Items queued from a quick playlist read may carry only the video's id as their title (VK). A short read of
+    /// the video fills in the name, channel, cover and length, so the Downloads list shows them while it downloads.
+    /// </summary>
+    private async Task FillMissingDetailsAsync(DownloadItem item, Action<DownloadItem> onProgress, CancellationToken ct)
+    {
+        if (!PlaylistEntryDetails.LooksLikeId(item.Title, item.Url)) return;
+        try
+        {
+            var info = await ytDlp.AnalyzeAsync(item.Url, ct).ConfigureAwait(false);
+            if (info.IsPlaylist || PlaylistEntryDetails.LacksTitle(info)) return;
+            item.Title = info.Title;
+            item.Artist ??= info.DisplayArtist;
+            item.ThumbnailUrl ??= info.ThumbnailUrl;
+            item.DurationSeconds ??= info.DurationSeconds;
+            onProgress(item);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogDebug(ex, "Couldn't read the details of {Url} before downloading", item.Url);
         }
     }
 

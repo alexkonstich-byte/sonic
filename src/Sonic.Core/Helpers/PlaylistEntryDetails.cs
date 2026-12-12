@@ -7,7 +7,7 @@ namespace Sonic.Core.Helpers;
 /// A quick ("flat") playlist read gives little for some sites: VK returns only ids, YouTube no upload date.
 /// These helpers decide which entries need a full read and format what the list shows.
 /// </summary>
-public static class PlaylistEntryDetails
+public static partial class PlaylistEntryDetails
 {
     /// <summary>Entries this far down are read in full only when they lack the title, cover or length.</summary>
     public const int DateOnlyLimit = 50;
@@ -16,7 +16,51 @@ public static class PlaylistEntryDetails
     public const int MaxEntries = 200;
 
     public static bool LacksTitle(MediaInfo info) =>
-        string.IsNullOrWhiteSpace(info.Title) || info.Title == info.Id || info.Title == "Untitled";
+        string.IsNullOrWhiteSpace(info.Title) || info.Title == info.Id || info.Title == "Untitled" || LooksLikeId(info.Title, info.Url);
+
+    /// <summary>A "title" that is only the id from the link, such as VK's "-220155889_456270490".</summary>
+    public static bool LooksLikeId(string? title, string? url)
+    {
+        if (string.IsNullOrWhiteSpace(title) || title == "Untitled") return true;
+        var t = title.Trim();
+        if (t.Contains(' ')) return false;
+        return IdPattern().IsMatch(t) || (url is not null && url.Contains(t, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// A name for a playlist the site didn't name (VK gives "-220155889_playlist_138"): the start its videos'
+    /// titles share, or the channel's name; null when neither tells anything.
+    /// </summary>
+    public static string? SuggestPlaylistTitle(IEnumerable<MediaInfo> entries)
+    {
+        var known = entries.Where(e => !LacksTitle(e)).ToList();
+        if (known.Count >= 2)
+        {
+            var prefix = known.Select(e => e.Title.Trim()).Aggregate(CommonPrefix);
+            // Cut back to a whole word and drop trailing punctuation: "Show. Season one. Ep" -> "Show. Season one".
+            if (prefix.Length < known.Min(e => e.Title.Trim().Length))
+            {
+                var cut = prefix.LastIndexOfAny([' ', '.', ',', ':', '|', '-', '–', '—']);
+                prefix = cut > 0 ? prefix[..cut] : string.Empty;
+            }
+
+            prefix = prefix.TrimEnd(' ', '.', ',', ':', ';', '|', '-', '–', '—', '(', '[', '«', '"');
+            if (prefix.Length >= 8) return prefix;
+        }
+
+        var channel = known.Select(e => e.DisplayArtist).FirstOrDefault(a => !string.IsNullOrWhiteSpace(a));
+        return channel is null ? null : $"{channel} — playlist";
+    }
+
+    private static string CommonPrefix(string a, string b)
+    {
+        var n = 0;
+        while (n < a.Length && n < b.Length && a[n] == b[n]) n++;
+        return a[..n];
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^-?\d+(?:_[a-z]*_?\d+)+$|^(?=.*\d)[A-Za-z0-9_-]{11}$")]
+    private static partial System.Text.RegularExpressions.Regex IdPattern();
 
     /// <summary>Title, cover or length is missing: the row can't be recognized without a full read.</summary>
     public static bool LacksEssentials(MediaInfo info) =>
