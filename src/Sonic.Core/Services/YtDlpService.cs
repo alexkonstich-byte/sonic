@@ -224,10 +224,28 @@ public sealed partial class YtDlpService(
 
     public async Task<IReadOnlyList<MediaInfo>> SearchAsync(string query, int maxResults, CancellationToken cancellationToken = default)
     {
+        // Anonymous first (a stale session only gets bot checks). An anonymous search hides songs with explicit
+        // words in the title and returns nothing at all, so an empty answer is asked again signed in.
+        IReadOnlyList<MediaInfo> results;
+        try
+        {
+            results = await SearchOnceAsync(query, maxResults, signedIn: false, cancellationToken).ConfigureAwait(false);
+        }
+        catch (YtDlpException ex) when (NeedsSignIn(ex.Details ?? ex.Message) && HasCookies())
+        {
+            results = [];
+        }
+
+        if (results.Count > 0 || !HasCookies()) return results;
+        logger.LogInformation("Searching {Query} again signed in", query);
+        return await SearchOnceAsync(query, maxResults, signedIn: true, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<MediaInfo>> SearchOnceAsync(string query, int maxResults, bool signedIn, CancellationToken cancellationToken)
+    {
         var exe = dependencies.RequireYtDlp();
         var count = Math.Clamp(maxResults, 1, 20);
-        // Search results don't depend on a sign-in, and a stale session only gets bot checks.
-        using var cookieLease = CookieLease.Empty;
+        using var cookieLease = signedIn ? cookies.Acquire() : CookieLease.Empty;
         var args = BaseArguments(cookieLease).Concat(["-J", "--flat-playlist", "--no-warnings", "--", $"ytsearch{count}:{query}"]).ToList();
         var result = await runner.RunAsync(new ProcessRequest
         {
