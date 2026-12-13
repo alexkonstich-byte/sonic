@@ -23,6 +23,9 @@ public sealed class AppSettings
     /// <summary>Folders recently chosen with "Save to" (most recent first).</summary>
     public List<string> RecentFolders { get; set; } = [];
 
+    /// <summary>The folder each playlist was last downloaded to (playlist id → folder), offered again next time.</summary>
+    public Dictionary<int, string> PlaylistFolders { get; set; } = [];
+
     public List<DownloadPreset> Presets { get; set; } = DownloadPreset.Defaults();
 
     /// <summary>"Download all" names files by playlist position ("01 - Artist - Title"). Remembered from the dialog.</summary>
@@ -161,6 +164,7 @@ public sealed class AppSettings
     {
         var copy = (AppSettings)MemberwiseClone();
         copy.RecentFolders = [.. RecentFolders];
+        copy.PlaylistFolders = new Dictionary<int, string>(PlaylistFolders);
         copy.Presets = [.. Presets];
         copy.GameModeIgnoredApps = [.. GameModeIgnoredApps];
         copy.SpotifyLikedNotFound = [.. SpotifyLikedNotFound];

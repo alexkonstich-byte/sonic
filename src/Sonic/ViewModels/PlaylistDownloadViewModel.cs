@@ -116,6 +116,8 @@ public sealed partial class PlaylistDownloadViewModel : ObservableObject
     {
         _playlistId = playlistId;
         PlaylistName = name;
+        // Downloading the same playlist again usually means "finish it in the folder I used before".
+        if (_settings.Current.PlaylistFolders.TryGetValue(playlistId, out var last) && Directory.Exists(last)) SaveToFolder = last;
         _ = ScanAsync();
     }
 
@@ -246,7 +248,10 @@ public sealed partial class PlaylistDownloadViewModel : ObservableObject
                 Progress = 0;
                 var total = plan.ToDownload.Count;
                 Status = $"Finding songs on YouTube… 0 of {total}";
-                var options = new PlaylistDownloadOptions(SaveToFolder.Trim(), SelectedFormat.Value, SelectedQuality.Value, _settings.Current.FilenameTemplate, NumberByPosition, DownloadInOrder);
+                var folder = SaveToFolder.Trim();
+                var playlistId = _playlistId;
+                _ = _settings.UpdateAsync(s => s.PlaylistFolders[playlistId] = folder);
+                var options = new PlaylistDownloadOptions(folder, SelectedFormat.Value, SelectedQuality.Value, _settings.Current.FilenameTemplate, NumberByPosition, DownloadInOrder);
                 var progress = new Progress<int>(n =>
                 {
                     Progress = 100.0 * n / total;
