@@ -122,4 +122,21 @@ public class AuditFixTests
         Assert.Equal(YtDlpOutputParser.NetworkErrorMessage, message);
         Assert.True(retryable);
     }
+
+    [Theory]
+    [InlineData("https://www.youtube.com/watch?v=x", true)]
+    [InlineData("https://music.youtube.com/watch?v=x", true)]
+    [InlineData("https://youtu.be/x", true)]
+    [InlineData("ytsearch8:song", true)]
+    [InlineData("https://vk.com/video1_2", false)]
+    [InlineData("https://soundcloud.com/a/b", false)]
+    public void YouTube_runs_without_cookies_first(string url, bool youtube) => Assert.Equal(youtube, YtDlpService.IsYouTube(url));
+
+    [Fact]
+    public void Sign_in_walls_are_recognised()
+    {
+        Assert.True(YtDlpService.NeedsSignIn("ERROR: [youtube] x: Sign in to confirm you're not a bot. Use --cookies-from-browser"));
+        Assert.True(YtDlpService.NeedsSignIn("ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate"));
+        Assert.False(YtDlpService.NeedsSignIn("ERROR: [youtube] x: Video unavailable"));
+    }
 }

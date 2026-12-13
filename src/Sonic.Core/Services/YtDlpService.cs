@@ -29,10 +29,61 @@ public sealed partial class YtDlpService(
         foreach (var a in NetworkOptions.CommonArguments(settings.Current)) yield return a;
     }
 
-    public async Task<string> GetStreamUrlAsync(string url, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// YouTube works best without cookies: a signed-in session is refused formats without a PO token, and cookies
+    /// YouTube has rotated trigger "confirm you're not a bot". So YouTube runs without them and uses them only when
+    /// the video really needs a sign-in (age check, members only, bot check). Other sites get them right away.
+    /// </summary>
+    internal static bool IsYouTube(string url)
+    {
+        if (url.StartsWith("ytsearch", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return false;
+        var host = u.Host.ToLowerInvariant();
+        return host is "youtu.be" or "youtube.com" || host.EndsWith(".youtube.com", StringComparison.Ordinal)
+               || host.EndsWith("youtube-nocookie.com", StringComparison.Ordinal);
+    }
+
+    /// <summary>Errors that a signed-in session (cookies) can get past.</summary>
+    internal static bool NeedsSignIn(string? stderr)
+    {
+        if (string.IsNullOrEmpty(stderr)) return false;
+        var e = stderr.ToLowerInvariant();
+        return e.Contains("sign in") || e.Contains("age-restricted") || e.Contains("not a bot") || e.Contains("members-only")
+               || e.Contains("join this channel") || e.Contains("login required") || e.Contains("use --cookies")
+               || e.Contains("private video");
+    }
+
+    private CookieLease CookiesFor(string url, bool signedIn) =>
+        signedIn || !IsYouTube(url) ? cookies.Acquire() : CookieLease.Empty;
+
+    /// <summary>Runs without cookies on YouTube; when that hits a sign-in wall and cookies are set up, once more with them.</summary>
+    private async Task<T> WithCookieFallbackAsync<T>(string url, Func<bool, Task<T>> run)
+    {
+        if (!IsYouTube(url)) return await run(true).ConfigureAwait(false);
+        try
+        {
+            return await run(false).ConfigureAwait(false);
+        }
+        catch (YtDlpException ex) when (NeedsSignIn(ex.Details ?? ex.Message) && HasCookies())
+        {
+            logger.LogInformation("{Url} needs a sign-in; trying again with cookies", url);
+            return await run(true).ConfigureAwait(false);
+        }
+    }
+
+    private bool HasCookies()
+    {
+        using var lease = cookies.Acquire();
+        return lease.Arguments.Count > 0;
+    }
+
+    public Task<string> GetStreamUrlAsync(string url, CancellationToken cancellationToken = default) =>
+        WithCookieFallbackAsync(url, signedIn => GetStreamUrlOnceAsync(url, signedIn, cancellationToken));
+
+    private async Task<string> GetStreamUrlOnceAsync(string url, bool signedIn, CancellationToken cancellationToken)
     {
         var exe = dependencies.RequireYtDlp();
-        using var cookieLease = cookies.Acquire();
+        using var cookieLease = CookiesFor(url, signedIn);
         // AAC in M4A plays everywhere through Windows Media Foundation; fall back to any audio, then muxed.
         var args = BaseArguments(cookieLease)
             .Concat(["-g", "--no-playlist", "--no-warnings", "-f", "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best", "--", url])
@@ -117,10 +168,13 @@ public sealed partial class YtDlpService(
         Uri.TryCreate(url, UriKind.Absolute, out var u)
         && System.Web.HttpUtility.ParseQueryString(u.Query) is var q && !string.IsNullOrEmpty(q["v"]) && !string.IsNullOrEmpty(q["list"]);
 
-    private async Task<MediaInfo> AnalyzeOnceAsync(string url, CancellationToken cancellationToken)
+    private Task<MediaInfo> AnalyzeOnceAsync(string url, CancellationToken cancellationToken) =>
+        WithCookieFallbackAsync(url, signedIn => AnalyzeOnceAsync(url, signedIn, cancellationToken));
+
+    private async Task<MediaInfo> AnalyzeOnceAsync(string url, bool signedIn, CancellationToken cancellationToken)
     {
         var exe = dependencies.RequireYtDlp();
-        using var cookieLease = cookies.Acquire();
+        using var cookieLease = CookiesFor(url, signedIn);
         var extra = IsSingleVideoInPlaylist(url) ? new[] { "--no-playlist" } : ["--playlist-end", MaxPlaylistItems.ToString(System.Globalization.CultureInfo.InvariantCulture)];
         var args = BaseArguments(cookieLease).Concat(["-J", "--flat-playlist", "--no-warnings"]).Concat(extra).Concat(["--", url]).ToList();
         var result = await runner.RunAsync(new ProcessRequest
@@ -147,7 +201,8 @@ public sealed partial class YtDlpService(
     {
         var exe = dependencies.RequireYtDlp();
         var count = Math.Clamp(maxResults, 1, 20);
-        using var cookieLease = cookies.Acquire();
+        // Search results don't depend on a sign-in, and a stale session only gets bot checks.
+        using var cookieLease = CookieLease.Empty;
         var args = BaseArguments(cookieLease).Concat(["-J", "--flat-playlist", "--no-warnings", "--", $"ytsearch{count}:{query}"]).ToList();
         var result = await runner.RunAsync(new ProcessRequest
         {
@@ -168,16 +223,23 @@ public sealed partial class YtDlpService(
         return info.IsPlaylist ? info.Entries : [info];
     }
 
-    public async Task<YtDlpDownloadResult> DownloadAsync(
+    public Task<YtDlpDownloadResult> DownloadAsync(
         YtDlpDownloadRequest request,
         IProgress<YtDlpProgress> progress,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        WithCookieFallbackAsync(request.Url, signedIn => DownloadOnceAsync(request, progress, signedIn, cancellationToken));
+
+    private async Task<YtDlpDownloadResult> DownloadOnceAsync(
+        YtDlpDownloadRequest request,
+        IProgress<YtDlpProgress> progress,
+        bool signedIn,
+        CancellationToken cancellationToken)
     {
         var exe = dependencies.RequireYtDlp();
         var ffmpeg = dependencies.RequireFfmpeg();
         Directory.CreateDirectory(request.WorkingDirectory);
 
-        using var cookieLease = cookies.Acquire();
+        using var cookieLease = CookiesFor(request.Url, signedIn);
         var args = BaseArguments(cookieLease).ToList();
         args.AddRange(
         [
