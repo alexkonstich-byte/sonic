@@ -260,7 +260,19 @@ public sealed partial class PlaylistDownloadService(
                     try
                     {
                         var results = await ytDlp.SearchAsync(query + " audio", SearchResults, cancellationToken).ConfigureAwait(false);
+                        // YouTube now and then answers a search with nothing at all: that's a hiccup, not "not found".
+                        if (results.Count == 0 && attempt < 2) throw new YtDlpException("The search returned no results.", null, true);
                         best = PickBest(entry, results);
+                        if (best is null)
+                        {
+                            // A second, wider search without "audio" (some songs only exist as plain uploads), and
+                            // then a looser match: same title and artist even if the length differs more.
+                            var more = await ytDlp.SearchAsync(query, 15, cancellationToken).ConfigureAwait(false);
+                            var all = results.Concat(more).GroupBy(r => r.Url).Select(g => g.First()).ToList();
+                            best = PickBest(entry, all) ?? PickBest(entry, all, lenient: true);
+                            if (best is not null) logger.LogInformation("Found {Query} with the wider search: {Title}", query, best.Title);
+                        }
+
                         error = null;
                         break;
                     }
@@ -346,8 +358,13 @@ public sealed partial class PlaylistDownloadService(
     /// The best search result for a song: right length (within 25 s), title words present, the artist named in the
     /// title or channel, and no karaoke/cover/live version the playlist didn't ask for.
     /// </summary>
-    public static MediaInfo? PickBest(PlaylistEntry entry, IReadOnlyList<MediaInfo> results)
+    /// <param name="lenient">
+    /// Accept a longer length difference when the title and artist match fully (edits, remasters, sped-up versions
+    /// that Spotify and YouTube time differently).
+    /// </param>
+    public static MediaInfo? PickBest(PlaylistEntry entry, IReadOnlyList<MediaInfo> results, bool lenient = false)
     {
+        var maxDiff = lenient ? Math.Max(60, entry.DurationSeconds * 0.5) : 25;
         var wanted = Words(entry.Title + " " + entry.Album);
         var titleWords = Words(TitleParser.Clean(entry.Title)).Where(w => w.Length > 1 || char.IsDigit(w[0])).ToList();
         var artistWords = Words(entry.Artist).ToList();
@@ -363,9 +380,9 @@ public sealed partial class PlaylistDownloadService(
                 // Lower is better: length difference in seconds plus penalties for a weak or wrong match.
                 var score = diff + (unwanted ? 100 : 0) + (titleShare < 0.5 ? 40 : titleShare < 1 ? 6 : 0) + (artistNamed ? 0 : 6)
                             + (r.Uploader?.EndsWith(" - Topic", StringComparison.Ordinal) == true ? -2 : 0);
-                return new { Info = r, Diff = diff, Score = score };
+                return new { Info = r, Diff = diff, Score = score, Exact = titleShare >= 1 && artistNamed && !unwanted };
             })
-            .Where(c => c.Diff <= 25)
+            .Where(c => c.Diff <= maxDiff && (!lenient || c.Exact))
             .OrderBy(c => c.Score)
             .ToList();
         return candidates.FirstOrDefault()?.Info;
