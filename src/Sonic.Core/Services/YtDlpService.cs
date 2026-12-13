@@ -58,6 +58,8 @@ public sealed partial class YtDlpService(
         stderr is not null && (stderr.Contains("Requested format is not available", StringComparison.OrdinalIgnoreCase)
                                || stderr.Contains("cookies are no longer valid", StringComparison.OrdinalIgnoreCase));
 
+    private DateTime _botCheckUntilUtc = DateTime.MinValue;
+
     private CookieLease CookiesFor(string url, bool signedIn) =>
         signedIn || !IsYouTube(url) ? cookies.Acquire() : CookieLease.Empty;
 
@@ -65,24 +67,32 @@ public sealed partial class YtDlpService(
     private async Task<T> WithCookieFallbackAsync<T>(string url, Func<bool, Task<T>> run)
     {
         if (!IsYouTube(url)) return await run(true).ConfigureAwait(false);
-        try
+        if (!(DateTime.UtcNow < _botCheckUntilUtc && HasCookies()))
         {
-            return await run(false).ConfigureAwait(false);
-        }
-        catch (YtDlpException ex) when (NeedsSignIn(ex.Details ?? ex.Message) && HasCookies())
-        {
-            logger.LogInformation("{Url} needs a sign-in; trying again with cookies", url);
             try
             {
-                return await run(true).ConfigureAwait(false);
+                return await run(false).ConfigureAwait(false);
             }
-            catch (YtDlpException again) when (NeedsSignIn(again.Details ?? again.Message) || IsSessionRefused(again.Details))
+            catch (YtDlpException ex) when (NeedsSignIn(ex.Details ?? ex.Message) && HasCookies())
             {
-                // The saved session was likely rotated by the browser: take fresh cookies from it and try once more.
-                if (!await cookies.TryRefreshImportAsync().ConfigureAwait(false)) throw;
-                logger.LogInformation("Trying {Url} again with fresh cookies", url);
-                return await run(true).ConfigureAwait(false);
+                // YouTube flags the network address, not the song: once it asks to prove we're not a bot, the next
+                // songs go signed in right away for a while instead of hitting the same wall first.
+                if ((ex.Details ?? ex.Message).Contains("not a bot", StringComparison.OrdinalIgnoreCase))
+                    _botCheckUntilUtc = DateTime.UtcNow.AddMinutes(30);
+                logger.LogInformation("{Url} needs a sign-in; trying again with cookies", url);
             }
+        }
+
+        try
+        {
+            return await run(true).ConfigureAwait(false);
+        }
+        catch (YtDlpException again) when (NeedsSignIn(again.Details ?? again.Message) || IsSessionRefused(again.Details))
+        {
+            // The saved session was likely rotated by the browser: take fresh cookies from it and try once more.
+            if (!await cookies.TryRefreshImportAsync().ConfigureAwait(false)) throw;
+            logger.LogInformation("Trying {Url} again with fresh cookies", url);
+            return await run(true).ConfigureAwait(false);
         }
     }
 
