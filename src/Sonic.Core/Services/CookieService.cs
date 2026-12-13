@@ -288,6 +288,49 @@ public sealed class CookieService : ICookieService
         RaiseChanged();
     }
 
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private DateTime _lastRefreshUtc = DateTime.MinValue;
+    private bool _lastRefreshOk;
+
+    public async Task<bool> TryRefreshImportAsync(CancellationToken cancellationToken = default)
+    {
+        var s = _settings.Current;
+        if (s.CookieMode == CookieMode.Browser) return false; // Already read live on every run.
+        if (s.CookieMode != CookieMode.Imported || string.IsNullOrEmpty(s.CookiesImportedFrom)) return false;
+
+        await _refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Parallel downloads hit the same wall at once: one refresh serves them all.
+            if (DateTime.UtcNow - _lastRefreshUtc < TimeSpan.FromMinutes(5)) return _lastRefreshOk;
+            _lastRefreshUtc = DateTime.UtcNow;
+            _lastRefreshOk = false;
+
+            var source = s.CookiesImportedFrom;
+            var profile = DetectBrowsers().FirstOrDefault(p => source.StartsWith(p.DisplayName, StringComparison.OrdinalIgnoreCase)
+                                                               || p.DisplayName.StartsWith(source.Split(" (")[0], StringComparison.OrdinalIgnoreCase));
+            if (profile is null || (profile.IsChromium && profile.IsRunning))
+            {
+                _logger.LogInformation("Cookies from {Source} look stale, but that browser can't be read now", source);
+                return false;
+            }
+
+            var summary = await ImportFromBrowserAsync(profile, cancellationToken).ConfigureAwait(false);
+            _lastRefreshOk = summary.YouTubeCount > 0;
+            _logger.LogInformation("Refreshed cookies from {Browser}: {Count} for YouTube", profile.DisplayName, summary.YouTubeCount);
+            return _lastRefreshOk;
+        }
+        catch (Exception ex) when (ex is CookieException or IOException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Refreshing cookies failed");
+            return false;
+        }
+        finally
+        {
+            _refreshGate.Release();
+        }
+    }
+
     public async Task UseBrowserLiveAsync(BrowserProfile profile)
     {
         await _settings.UpdateAsync(s =>

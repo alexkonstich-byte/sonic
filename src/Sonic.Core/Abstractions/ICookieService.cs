@@ -30,6 +30,12 @@ public interface ICookieService
 
     /// <summary>Arguments for one yt-dlp run. Dispose the lease afterwards to delete the temporary copy.</summary>
     CookieLease Acquire();
+
+    /// <summary>
+    /// Imported cookies go stale when the browser rotates its session. Re-imports them from the browser they came
+    /// from (at most every few minutes). True when fresh cookies are in place.
+    /// </summary>
+    Task<bool> TryRefreshImportAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed class CookieLease(IReadOnlyList<string> arguments, string? temporaryFile) : IDisposable

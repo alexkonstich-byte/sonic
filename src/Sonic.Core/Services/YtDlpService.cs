@@ -53,6 +53,11 @@ public sealed partial class YtDlpService(
                || e.Contains("private video");
     }
 
+    /// <summary>A stale session: YouTube answers, but with no formats ("Requested format is not available").</summary>
+    private static bool IsSessionRefused(string? stderr) =>
+        stderr is not null && (stderr.Contains("Requested format is not available", StringComparison.OrdinalIgnoreCase)
+                               || stderr.Contains("cookies are no longer valid", StringComparison.OrdinalIgnoreCase));
+
     private CookieLease CookiesFor(string url, bool signedIn) =>
         signedIn || !IsYouTube(url) ? cookies.Acquire() : CookieLease.Empty;
 
@@ -67,7 +72,17 @@ public sealed partial class YtDlpService(
         catch (YtDlpException ex) when (NeedsSignIn(ex.Details ?? ex.Message) && HasCookies())
         {
             logger.LogInformation("{Url} needs a sign-in; trying again with cookies", url);
-            return await run(true).ConfigureAwait(false);
+            try
+            {
+                return await run(true).ConfigureAwait(false);
+            }
+            catch (YtDlpException again) when (NeedsSignIn(again.Details ?? again.Message) || IsSessionRefused(again.Details))
+            {
+                // The saved session was likely rotated by the browser: take fresh cookies from it and try once more.
+                if (!await cookies.TryRefreshImportAsync().ConfigureAwait(false)) throw;
+                logger.LogInformation("Trying {Url} again with fresh cookies", url);
+                return await run(true).ConfigureAwait(false);
+            }
         }
     }
 
